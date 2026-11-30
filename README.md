@@ -8,6 +8,15 @@ For a community getting-started walkthrough, see
 [Linux on Fruit Jam](https://adafruit-playground.com/u/mikeysklar/pages/linux-on-fruit-jam)
 by Mikey Sklar on Adafruit Playground.
 
+Install Linux directly from your browser using the [Fruit Jam WebUSB installer](https://speccy88.github.io/fruitjam-linux/).
+Connect with a USB data cable, power on, hold BOOT / BUTTON1, tap RESET, then
+release BOOT when the bootloader appears. Use Chrome or Edge to select the
+RP2350 and review the flash ranges. Installation replaces onboard firmware.
+For manual installation, download the release UF2 and copy it to the BOOTSEL drive.
+The installer also switches the ESP32-C6 between WiFiNINA and ESP-Hosted via a
+temporary RP2350 serial bridge. Restore your matching host application afterward.
+See the [installer maintenance and recovery guide](web-installer/README.md).
+
 ## Quick start after flashing
 
 Flash the Fruit Jam UF2, then use the image from a serial console first. On the

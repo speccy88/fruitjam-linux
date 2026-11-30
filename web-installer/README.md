@@ -44,6 +44,19 @@ python web-installer/tests/browser.py http://localhost:8000/fruitjam-linux/ --ch
 
 The browser test uses Python Playwright with an installed Chrome or Edge channel. It checks the complete download, SHA256, mobile overflow, radio module and unsupported-browser fallback. The Node suite uses sparse fixtures and a mock device to check partial-sector preservation, bounded transfers, errors and reboot sequencing.
 
+## Hardware validation on November 29, 2026
+
+Tested with desktop Edge on Windows 11 and an Adafruit Fruit Jam RP2350B with 16 MiB flash.
+
+| Operation | Observation |
+| --- | --- |
+| Install the June 17 Linux release via WebUSB | Readback matched across 2,222 sectors. REBOOT2 selected RISC-V. The separate USB console returned Linux 6.15.0 build #2, riscv32. |
+| Install the serial bridge from the public site | The browser programmed 94,464 payload bytes, preserved the unused bytes in the final sector, verified readback and requested an Arm reboot. The Fruit Jam USB serial bridge appeared in Windows. |
+| Switch to WiFiNINA | The public site's Web Serial installer verified C6 flash. After restoring the published Linux host, `airliftctl fw` reported firmware 3.3.0. |
+| Switch back to ESP-Hosted | The public site's Web Serial installer programmed ESP-Hosted-MCU 3.1.0 and verified the C6 flash digest. |
+
+The deployed site was also exercised at desktop and mobile viewport sizes in Edge. Physical tests on macOS, Linux and Android remain open.
+
 ## Protocol and dependencies
 
 Vendored PicoFlash v0.2.0, commit b0983c13c594557a923510b5c63bc892602bd80e (MIT), supplies the PICOBOOT transport. On update, compare its [API, changelog and mock-device tests](https://github.com/piersfinlayson/picoflash/tree/v0.2.0), replace the eight used pkg modules and LICENSE under docs/vendor/picoflash, and rerun the fixture, mock and hardware checks. The board adapter requires the official RP2350 BOOTSEL identity, QFN80 chip info and the 16 MiB flash descriptor. Older silicon with unreliable package reporting can be refused. BOOTSEL cannot authenticate an Adafruit PCB.

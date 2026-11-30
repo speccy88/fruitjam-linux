@@ -1,34 +1,146 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="theme-color" content="#10243f"><title>Fruit Jam Linux — Web Installer</title>
-<link rel="icon" href="data:,"><link rel="stylesheet" href="./installer/style.css"></head>
-<body><header><div><strong>Fruit Jam</strong><span>/</span> Firmware tools <a href="https://github.com/speccy88/fruitjam-linux">GitHub ↗</a></div></header>
-<main><h1>Fruit Jam Linux <span>— Web Installer</span></h1>
-<p class="lead">Install Linux on the Adafruit Fruit Jam or switch the firmware on its onboard Wi-Fi coprocessor.</p>
-<nav aria-label="Programming target"><button id="rpTab" aria-pressed="true">RP2350 Linux</button><button id="c6Tab" aria-pressed="false">ESP32-C6 Wi-Fi</button></nav>
-<div class="columns"><section id="rp"><h2>Bootloader connection</h2>
-<ol><li><strong>Connect and power on</strong>Use a USB data cable between your computer and the Fruit Jam.</li>
-<li><strong>Enter BOOTSEL</strong>Hold BOOT / BUTTON1. Press and release RESET. Release BOOT when the RP2350 bootloader appears.</li>
-<li><strong>Select the RP2350</strong>Click Connect and install Linux, choose the RP2350 in the USB dialog, then review the programming plan.</li></ol>
-<p class="warning">Installing Linux overwrites the RP2350 firmware and can erase data in onboard flash.</p>
-<button class="primary" id="linux" disabled>Connect and install Linux</button></section>
-<section id="c6" hidden><h2>Wi-Fi coprocessor</h2>
-<p>The June 2026 playground Linux release uses WiFiNINA. ESP-Hosted requires a host image with the matching SPI driver.</p>
-<ol><li><strong>Install the serial bridge on the RP2350</strong>Enter BOOTSEL using BOOT / BUTTON1 and RESET. The bridge temporarily replaces Linux or your current RP2350 program.</li></ol>
-<button id="installBridge">Install serial bridge</button> <a id="bridgeFile" download>Download bridge UF2</a>
-<ol start="2"><li><strong>Choose the C6 firmware</strong>With the bridge running, select its USB serial port. Programming replaces the C6 firmware and may clear Wi-Fi settings.</li></ol>
-<label for="radio">Radio firmware</label><select id="radio"><option value="nina">WiFiNINA 3.3.0</option><option value="hosted">ESP-Hosted-MCU 3.1.0</option></select>
-<button class="primary" id="installC6">Connect and flash C6</button>
-<ol start="3"><li><strong>Restore the RP2350 application</strong>Enter BOOTSEL again. Install your matching Linux image or restore your previous application, then power-cycle the board.</li></ol></section>
-<aside><h2 id="specTitle">Linux release</h2><dl id="spec"></dl><div id="links"><a id="uf2" download>Download UF2</a><a id="notes" href="https://github.com/speccy88/fruitjam-linux/releases/latest">Release notes ↗</a></div></aside></div>
-<p id="support" role="status"></p><section id="activity" hidden><h2>Installation progress</h2><p id="status" role="status"></p><progress id="progress" max="1"></progress><small id="metrics"></small></section>
-<details><summary>Troubleshooting and manual installation</summary>
-<p>Use Chrome or Edge on Windows, Chrome on macOS, or Chromium on Linux over HTTPS. Android support depends on the browser and USB hardware. For Safari, Firefox or iOS, download the Linux UF2 and copy it to the RP2350 BOOTSEL drive using a computer with USB storage support.</p>
-<p>If a transfer stops, re-enter BOOTSEL and retry the complete image. Close picotool, serial monitors and other installer tabs. On Windows the vendor-specific PICOBOOT interface needs WinUSB. Keep the mass-storage interface on its storage driver. On Linux use the Raspberry Pi picotool udev rules, then reconnect the board.</p>
-<p>For a C6 retry, press RESET with the bridge installed and reopen its serial port. The <a href="https://github.com/speccy88/FruitJam-ESP32C6-Firmware-Manager">desktop Firmware Manager</a> also supports backup and recovery.</p></details>
-<details><summary>Advanced diagnostic log</summary><pre id="log"></pre><button id="copy">Copy diagnostic log</button></details></main>
-<dialog id="confirm"><form method="dialog"><h2>Confirm programming</h2><p id="plan"></p>
-<label><input type="checkbox" id="board"> I confirm the connected board is an Adafruit Fruit Jam.</label>
-<p>USB identifies the chip or bridge. Check the physical board before continuing.</p>
-<div><button value="cancel" autofocus>Cancel</button><button class="primary" id="write" value="write" disabled>Erase and program</button></div></form></dialog>
-<script type="module" src="./installer/app.mjs"></script></body></html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#10243f" />
+    <title>Fruit Jam Linux — Web Installer</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="./installer/style.css" />
+  </head>
+  <body>
+    <header>
+      <div>
+        <strong>Fruit Jam</strong><span>/</span> Firmware tools
+        <a href="https://github.com/speccy88/fruitjam-linux">GitHub ↗</a>
+      </div>
+    </header>
+    <main>
+      <h1>Fruit Jam Linux <span>— Web Installer</span></h1>
+      <p class="lead">
+        Install Linux on the Adafruit Fruit Jam or switch the firmware on its onboard Wi-Fi
+        coprocessor.
+      </p>
+      <nav aria-label="Programming target">
+        <button id="rpTab" aria-pressed="true">RP2350 Linux</button
+        ><button id="c6Tab" aria-pressed="false">ESP32-C6 Wi-Fi</button>
+      </nav>
+      <div class="columns">
+        <section id="rp">
+          <h2>Bootloader connection</h2>
+          <ol>
+            <li>
+              <strong>Connect and power on</strong>Use a USB data cable between your computer and
+              the Fruit Jam.
+            </li>
+            <li>
+              <strong>Enter BOOTSEL</strong>Hold BOOT / BUTTON1. Press and release RESET. Release
+              BOOT when the RP2350 bootloader appears.
+            </li>
+            <li>
+              <strong>Select the RP2350</strong>Click Connect and install Linux, choose the RP2350
+              in the USB dialog, then review the programming plan.
+            </li>
+          </ol>
+          <p class="warning">
+            Installing Linux overwrites the RP2350 firmware and can erase data in onboard flash.
+          </p>
+          <button class="primary" id="linux" disabled>Connect and install Linux</button>
+        </section>
+        <section id="c6" hidden>
+          <h2>Wi-Fi coprocessor</h2>
+          <p>
+            The June 2026 playground Linux release uses WiFiNINA. ESP-Hosted requires a host image
+            with the matching SPI driver.
+          </p>
+          <ol>
+            <li>
+              <strong>Install the serial bridge on the RP2350</strong>Enter BOOTSEL using BOOT /
+              BUTTON1 and RESET. The bridge temporarily replaces Linux or your current RP2350
+              program.
+            </li>
+          </ol>
+          <button id="installBridge">Install serial bridge</button>
+          <a id="bridgeFile" download>Download bridge UF2</a>
+          <ol start="2">
+            <li>
+              <strong>Choose the C6 firmware</strong>With the bridge running, select its USB serial
+              port. Programming replaces the C6 firmware and may clear Wi-Fi settings.
+            </li>
+          </ol>
+          <label for="radio">Radio firmware</label
+          ><select id="radio">
+            <option value="nina">WiFiNINA 3.3.0</option>
+            <option value="hosted">ESP-Hosted-MCU 3.1.0</option>
+          </select>
+          <button class="primary" id="installC6">Connect and flash C6</button>
+          <ol start="3">
+            <li>
+              <strong>Restore the RP2350 application</strong>Enter BOOTSEL again. Install your
+              matching Linux image or restore your previous application, then power-cycle the board.
+            </li>
+          </ol>
+        </section>
+        <aside>
+          <h2 id="specTitle">Linux release</h2>
+          <dl id="spec"></dl>
+          <div id="links">
+            <a id="uf2" download>Download UF2</a
+            ><a id="notes" href="https://github.com/speccy88/fruitjam-linux/releases/latest"
+              >Release notes ↗</a
+            >
+          </div>
+        </aside>
+      </div>
+      <p id="support" role="status"></p>
+      <section id="activity" hidden>
+        <h2>Installation progress</h2>
+        <p id="status" role="status"></p>
+        <progress id="progress" max="1"></progress><small id="metrics"></small>
+      </section>
+      <details>
+        <summary>Troubleshooting and manual installation</summary>
+        <p>
+          Use Chrome or Edge on Windows, Chrome on macOS, or Chromium on Linux over HTTPS. Android
+          support depends on the browser and USB hardware. For Safari, Firefox or iOS, download the
+          Linux UF2 and copy it to the RP2350 BOOTSEL drive using a computer with USB storage
+          support.
+        </p>
+        <p>
+          If a transfer stops, re-enter BOOTSEL and retry the complete image. Close picotool, serial
+          monitors and other installer tabs. On Windows the vendor-specific PICOBOOT interface needs
+          WinUSB. Keep the mass-storage interface on its storage driver. On Linux use the Raspberry
+          Pi picotool udev rules, then reconnect the board.
+        </p>
+        <p>
+          For a C6 retry, press RESET with the bridge installed and reopen its serial port. The
+          <a href="https://github.com/speccy88/FruitJam-ESP32C6-Firmware-Manager"
+            >desktop Firmware Manager</a
+          >
+          also supports backup and recovery.
+        </p>
+      </details>
+      <details>
+        <summary>Advanced diagnostic log</summary>
+        <pre id="log"></pre>
+        <button id="copy">Copy diagnostic log</button>
+      </details>
+    </main>
+    <dialog id="confirm">
+      <form method="dialog">
+        <h2>Confirm programming</h2>
+        <p id="plan"></p>
+        <label
+          ><input type="checkbox" id="board" /> I confirm the connected board is an Adafruit Fruit
+          Jam.</label
+        >
+        <p>USB identifies the chip or bridge. Check the physical board before continuing.</p>
+        <div>
+          <button value="cancel" autofocus>Cancel</button
+          ><button class="primary" id="write" value="write" disabled>Erase and program</button>
+        </div>
+      </form>
+    </dialog>
+    <script type="module" src="./installer/app.mjs"></script>
+  </body>
+</html>

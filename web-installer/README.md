@@ -18,6 +18,18 @@ On the publishing Windows PC, an hourly scheduled task runs web-installer/publis
 
 The sync script checks GitHub's latest stable release, requires exactly one matching Linux UF2, checks available digests, validates all blocks and the RISC-V boot header, then generates the manifest. The browser verifies the same SHA256 before it offers to erase. The bridge and C6 catalog are pinned separately. Review version, provenance, image size, board-specific wiring, SHA256 and C6 flash MD5 when updating them. Use clean merged C6 builds. Device backups can contain private settings.
 
+To move the timer to another Windows PC, authenticate Git for the artifact repository, install Node 22 or later and run the following from the source checkout in PowerShell. Keep that checkout and the Node installation at stable paths. Check the exit status after the first run with `Get-ScheduledTaskInfo -TaskName 'Fruit Jam Pages release sync'`.
+
+```powershell
+$script = (Resolve-Path web-installer/publish.ps1).Path
+$node = (Get-Command node).Source
+$action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument (
+    '-NoProfile -NonInteractive -WindowStyle Hidden -File "' + $script + '" -Node "' + $node + '"')
+$trigger = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Hours 1)
+$settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -MultipleInstances IgnoreNew
+Register-ScheduledTask -TaskName 'Fruit Jam Pages release sync' -Action $action -Trigger $trigger -Settings $settings
+```
+
 ## Development and testing
 
 Serve two sibling folders from localhost to preserve production paths. Map fruitjam-linux/ to this repository's docs/ and fruitjam-linux-firmware/ to the artifact checkout, then run `python -m http.server` from their parent. Open /fruitjam-linux/. Production requires HTTPS.

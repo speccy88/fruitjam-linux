@@ -23,11 +23,24 @@ with sync_playwright() as playwright:
     assert len(data) == manifest["size"] and hashlib.sha256(data).hexdigest() == manifest["sha256"]
     if args.screenshot:
         page.screenshot(path=args.screenshot, full_page=True)
+    page.evaluate("""()=>{navigator.usb.requestDevice=async()=>{throw new DOMException('cancelled','NotFoundError')}}""")
+    page.locator("#linux").click()
+    page.wait_for_function("document.querySelector('#status').textContent.includes('selection cancelled')")
+    assert page.locator("#linux").is_enabled() and not page.locator("dialog").is_visible()
     page.locator("#c6Tab").click()
     page.locator("#radio").select_option("hosted")
     assert "ESP-Hosted-MCU" in page.locator("#spec").inner_text()
     # Load the lazy coprocessor module and its bundled dependencies.
     page.evaluate("import('./installer/radio.mjs').then(m=>typeof m.programRadio)")
+    radio_sizes = page.evaluate("""async()=>{
+        const {bridge,radios,download}=await import('./installer/firmware.mjs');
+        const {parseUF2,ARM}=await import('./installer/uf2.mjs');
+        const noop=()=>{};
+        const plan=parseUF2(await download(bridge,noop),ARM);
+        if(plan.family!==ARM || !plan.payloadBytes) throw new Error('Unusable bridge');
+        return Promise.all(Object.values(radios).map(async image=>(await download(image,noop)).length));
+    }""")
+    assert len(radio_sizes) == 2 and min(radio_sizes) > 0
     page.set_viewport_size({"width": 370, "height": 760})
     for target in ["rpTab", "c6Tab"]:
         page.locator("#"+target).click()

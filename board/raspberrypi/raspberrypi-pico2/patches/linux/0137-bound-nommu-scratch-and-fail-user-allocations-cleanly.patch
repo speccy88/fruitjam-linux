@@ -1,0 +1,301 @@
+Subject: [PATCH] ramfs: support bounded no-MMU scratch mounts
+
+Charge inode metadata and the logical file extent on opt-in no-MMU mounts,
+including ftruncate used by shared mmap. Keep unlinked open files charged
+until their final reference is dropped. Report capacity through statfs.
+On the Hosted board, let excessively large private userspace mappings fail
+without invoking the OOM killer for a recoverable allocation.
+
+--- a/fs/ramfs/internal.h
++++ b/fs/ramfs/internal.h
+@@ -7,3 +7,6 @@
+ 
+ 
+ extern const struct inode_operations ramfs_file_inode_operations;
++
++bool ramfs_budgeted(struct inode *inode);
++int ramfs_budget_size(struct inode *inode, loff_t size);
+--- a/fs/ramfs/inode.c
++++ b/fs/ramfs/inode.c
+@@ -39,6 +39,7 @@
+ #include <linux/fs_context.h>
+ #include <linux/fs_parser.h>
+ #include <linux/seq_file.h>
++#include <linux/statfs.h>
+ #include "internal.h"
+ 
+ struct ramfs_mount_opts {
+@@ -47,6 +48,8 @@
+ 
+ struct ramfs_fs_info {
+ 	struct ramfs_mount_opts mount_opts;
++	unsigned int budget_pages;
++	atomic_long_t charged;
+ };
+ 
+ #define RAMFS_DEFAULT_MODE	0755
+@@ -54,16 +57,83 @@
+ static const struct super_operations ramfs_ops;
+ static const struct inode_operations ramfs_dir_inode_operations;
+ 
++/* Opt-in for user mounts backed by tiny-shmem on no-MMU machines. Charge
++ * one page per inode for metadata and a page per logical file page. Charging
++ * sparse extents also bounds allocations on reads and shared mappings. */
++static const struct super_operations budget_ops;
++
++bool ramfs_budgeted(struct inode *inode)
++{
++	return inode->i_sb->s_op == &budget_ops;
++}
++
++static bool take_pages(struct ramfs_fs_info *fsi, long count)
++{
++	long old = atomic_long_read(&fsi->charged);
++
++	do {
++		if (count > fsi->budget_pages - old)
++			return false;
++	} while (!atomic_long_try_cmpxchg(&fsi->charged, &old, old + count));
++	return true;
++}
++
++/* Serialized by the inode lock, or called on a newly allocated inode. */
++int ramfs_budget_size(struct inode *inode, loff_t size)
++{
++	struct ramfs_fs_info *fsi = inode->i_sb->s_fs_info;
++	long pages, old;
++
++	if (size > (loff_t)fsi->budget_pages << PAGE_SHIFT)
++		return -ENOSPC;
++	pages = DIV_ROUND_UP_ULL(size, PAGE_SIZE);
++	old = inode->i_blocks >> (PAGE_SHIFT - 9);
++	if (pages > old && !take_pages(fsi, pages - old))
++		return -ENOSPC;
++	if (pages < old)
++		atomic_long_sub(old - pages, &fsi->charged);
++	inode->i_blocks = pages << (PAGE_SHIFT - 9);
++	return 0;
++}
++
++static void budget_evict_inode(struct inode *inode)
++{
++	struct ramfs_fs_info *fsi = inode->i_sb->s_fs_info;
++
++	truncate_inode_pages_final(&inode->i_data);
++	atomic_long_sub(1 + (inode->i_blocks >> (PAGE_SHIFT - 9)), &fsi->charged);
++	clear_inode(inode);
++}
++
++static int budget_statfs(struct dentry *dentry, struct kstatfs *buf)
++{
++	struct ramfs_fs_info *fsi = dentry->d_sb->s_fs_info;
++
++	simple_statfs(dentry, buf);
++	buf->f_blocks = fsi->budget_pages;
++	buf->f_bfree = buf->f_bavail = fsi->budget_pages - atomic_long_read(&fsi->charged);
++	return 0;
++}
++
+ struct inode *ramfs_get_inode(struct super_block *sb,
+ 				const struct inode *dir, umode_t mode, dev_t dev)
+ {
+-	struct inode * inode = new_inode(sb);
++	bool limited = sb->s_op == &budget_ops;
++	struct ramfs_fs_info *fsi = sb->s_fs_info;
++	struct inode *inode;
++
++	if (limited && !take_pages(fsi, 1))
++		return NULL;
++	inode = new_inode(sb);
++	if (!inode && limited)
++		atomic_long_dec(&fsi->charged);
+ 
+ 	if (inode) {
+ 		inode->i_ino = get_next_ino();
+ 		inode_init_owner(&nop_mnt_idmap, inode, dir, mode);
+ 		inode->i_mapping->a_ops = &ram_aops;
+-		mapping_set_gfp_mask(inode->i_mapping, GFP_HIGHUSER);
++		mapping_set_gfp_mask(inode->i_mapping, limited ?
++			GFP_HIGHUSER | __GFP_NORETRY | __GFP_NOWARN : GFP_HIGHUSER);
+ 		mapping_set_unevictable(inode->i_mapping);
+ 		simple_inode_init_ts(inode);
+ 		switch (mode & S_IFMT) {
+@@ -152,6 +222,10 @@
+ 			goto out;
+ 		}
+ 
++		if (ramfs_budgeted(inode) && ramfs_budget_size(inode, l)) {
++			iput(inode);
++			return -ENOSPC;
++		}
+ 		error = page_symlink(inode, symname, l);
+ 		if (!error) {
+ 			d_instantiate(dentry, inode);
+@@ -188,10 +262,17 @@
+ 	return finish_open_simple(file, error);
+ }
+ 
++static int ramfs_link(struct dentry *old, struct inode *dir, struct dentry *new)
++{
++	if (ramfs_budgeted(dir) && d_inode(old)->i_nlink >= 8)
++		return -EMLINK;
++	return simple_link(old, dir, new);
++}
++
+ static const struct inode_operations ramfs_dir_inode_operations = {
+ 	.create		= ramfs_create,
+ 	.lookup		= simple_lookup,
+-	.link		= simple_link,
++	.link		= ramfs_link,
+ 	.unlink		= simple_unlink,
+ 	.symlink	= ramfs_symlink,
+ 	.mkdir		= ramfs_mkdir,
+@@ -208,6 +289,8 @@
+ {
+ 	struct ramfs_fs_info *fsi = root->d_sb->s_fs_info;
+ 
++	if (fsi->budget_pages)
++		seq_printf(m, ",budget_pages=%u", fsi->budget_pages);
+ 	if (fsi->mount_opts.mode != RAMFS_DEFAULT_MODE)
+ 		seq_printf(m, ",mode=%o", fsi->mount_opts.mode);
+ 	return 0;
+@@ -219,12 +302,22 @@
+ 	.show_options	= ramfs_show_options,
+ };
+ 
++static const struct super_operations budget_ops = {
++	.statfs		= budget_statfs,
++	.drop_inode	= generic_delete_inode,
++	.evict_inode	= budget_evict_inode,
++	.show_options	= ramfs_show_options,
++};
++
+ enum ramfs_param {
+-	Opt_mode,
++	Opt_mode, Opt_budget,
+ };
+ 
+ const struct fs_parameter_spec ramfs_fs_parameters[] = {
+ 	fsparam_u32oct("mode",	Opt_mode),
++#ifndef CONFIG_MMU
++	fsparam_u32("budget_pages", Opt_budget),
++#endif
+ 	{}
+ };
+ 
+@@ -251,6 +344,11 @@
+ 		return opt;
+ 
+ 	switch (opt) {
++	case Opt_budget:
++		if (!result.uint_32 || result.uint_32 > 65536)
++			return -EINVAL;
++		fsi->budget_pages = result.uint_32;
++		break;
+ 	case Opt_mode:
+ 		fsi->mount_opts.mode = result.uint_32 & S_IALLUGO;
+ 		break;
+@@ -268,7 +366,7 @@
+ 	sb->s_blocksize		= PAGE_SIZE;
+ 	sb->s_blocksize_bits	= PAGE_SHIFT;
+ 	sb->s_magic		= RAMFS_MAGIC;
+-	sb->s_op		= &ramfs_ops;
++	sb->s_op		= fsi->budget_pages ? &budget_ops : &ramfs_ops;
+ 	sb->s_time_gran		= 1;
+ 
+ 	inode = ramfs_get_inode(sb, NULL, S_IFDIR | fsi->mount_opts.mode, 0);
+@@ -311,8 +409,10 @@
+ 
+ void ramfs_kill_sb(struct super_block *sb)
+ {
+-	kfree(sb->s_fs_info);
++	void *info = sb->s_fs_info;
++
+ 	kill_litter_super(sb);
++	kfree(info);
+ }
+ 
+ static struct file_system_type ramfs_fs_type = {
+--- a/fs/ramfs/file-nommu.c
++++ b/fs/ramfs/file-nommu.c
+@@ -36,12 +36,33 @@
+ 		NOMMU_MAP_WRITE | NOMMU_MAP_EXEC;
+ }
+ 
++static ssize_t ramfs_nommu_write_iter(struct kiocb *iocb, struct iov_iter *from)
++{
++	struct inode *inode = file_inode(iocb->ki_filp);
++	ssize_t ret;
++
++	if (!ramfs_budgeted(inode))
++		return generic_file_write_iter(iocb, from);
++	inode_lock(inode);
++	ret = generic_write_checks(iocb, from);
++	if (ret > 0) {
++		loff_t end = max_t(loff_t, i_size_read(inode), iocb->ki_pos + ret);
++		ret = ramfs_budget_size(inode, end);
++		if (!ret) {
++			ret = __generic_file_write_iter(iocb, from);
++			ramfs_budget_size(inode, i_size_read(inode));
++		}
++	}
++	inode_unlock(inode);
++	return ret > 0 ? generic_write_sync(iocb, ret) : ret;
++}
++
+ const struct file_operations ramfs_file_operations = {
+ 	.mmap_capabilities	= ramfs_mmap_capabilities,
+ 	.mmap			= ramfs_nommu_mmap,
+ 	.get_unmapped_area	= ramfs_nommu_get_unmapped_area,
+ 	.read_iter		= generic_file_read_iter,
+-	.write_iter		= generic_file_write_iter,
++	.write_iter		= ramfs_nommu_write_iter,
+ 	.fsync			= noop_fsync,
+ 	.splice_read		= filemap_splice_read,
+ 	.splice_write		= iter_file_splice_write,
+@@ -175,7 +196,20 @@
+ 		loff_t size = inode->i_size;
+ 
+ 		if (ia->ia_size != size) {
++			bool limited = ramfs_budgeted(inode);
++			if (limited && ia->ia_size > size) {
++				ret = ramfs_budget_size(inode, ia->ia_size);
++				if (ret)
++					goto out;
++			}
+ 			ret = ramfs_nommu_resize(inode, ia->ia_size, size);
++			if (limited) {
++				/* Expanding an empty file may fail partway through
++				 * populating contiguous pages for a shared mapping. */
++				if (ret && !size && i_size_read(inode))
++					truncate_setsize(inode, 0);
++				ramfs_budget_size(inode, i_size_read(inode));
++			}
+ 			if (ret < 0 || ia->ia_valid == ATTR_SIZE)
+ 				goto out;
+ 		} else {
+--- a/mm/nommu.c
++++ b/mm/nommu.c
+@@ -1040,7 +1040,9 @@
+ 
+ 	base = try_exec_reserve(vma, total);
+ 	if (!base)
+-		base = alloc_pages_exact(total << PAGE_SHIFT, GFP_KERNEL);
++		base = alloc_pages_exact(total << PAGE_SHIFT,
++			IS_ENABLED(CONFIG_FRUITJAM_HOSTED) ?
++			GFP_KERNEL | __GFP_NORETRY | __GFP_NOWARN : GFP_KERNEL);
+ 	if (!base)
+ 		goto enomem;
+ 
+@@ -1084,6 +1086,11 @@
+ 	return ret;
+ 
+ enomem:
++	if (IS_ENABLED(CONFIG_FRUITJAM_HOSTED)) {
++		pr_warn_ratelimited("no-MMU mapping of %lu bytes refused for %s[%d]\n",
++				    len, current->comm, current->pid);
++		return -ENOMEM;
++	}
+ 	pr_err("Allocation of length %lu from process %d (%s) failed\n",
+ 	       len, current->pid, current->comm);
+ 	show_mem();

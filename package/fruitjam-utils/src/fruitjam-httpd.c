@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 /*
- * Tiny loopback HTTP/CGI server for Fruit Jam no-MMU smoke tests.
+ * Tiny HTTP/CGI server for Fruit Jam Linux.
  *
  * BusyBox httpd is useful, but the flat binary can require a larger
  * contiguous allocation than is available while AirLift services are resident.
@@ -19,6 +19,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/types.h>
@@ -45,6 +46,8 @@
 #ifndef PLAYGROUND_PREFIX
 #define PLAYGROUND_PREFIX "/playground"
 #endif
+#define PLAYGROUND_CGI PLAYGROUND_ROOT "/cgi-bin/fruitjam.cgi"
+#define ENV_CGI PLAYGROUND_ROOT "/cgi-bin/env.cgi"
 
 static int write_all(int fd, const char *buf, size_t len)
 {
@@ -179,7 +182,7 @@ static int serve_file(int fd, const char *target)
 
 static int serve_cgi(int fd, const char *script, const char *method,
 		     const char *query, const char *proto,
-		     const char *remote_addr, unsigned int remote_port)
+		     const char *remote_addr, unsigned int remote_port, int lan_playground)
 {
 	char remote_port_text[16];
 	pid_t pid;
@@ -192,8 +195,14 @@ static int serve_cgi(int fd, const char *script, const char *method,
 	setenv("REMOTE_PORT", remote_port_text, 1);
 	setenv("SERVER_PROTOCOL", proto && proto[0] ? proto : "HTTP/1.0", 1);
 	setenv("PATH", "/sbin:/usr/sbin:/bin:/usr/bin", 1);
+	if (setenv("FRUITJAM_PLAYGROUND_LAN", lan_playground ? "1" : "0", 1) < 0) {
+		send_error(fd, 500, "CGI setup failed");
+		return 1;
+	}
 
 	if (write_str(fd, "HTTP/1.0 200 OK\r\n") < 0)
+		return 1;
+	if (lan_playground && write_str(fd, "X-Fruit-Jam-Playground: lan\r\n") < 0)
 		return 1;
 
 	pid = vfork();
@@ -294,13 +303,39 @@ static int read_request(int fd, char *buf, size_t len)
 	return used ? 0 : -1;
 }
 
+/* Require the browser's same-origin fetch header for LAN hardware requests. */
+static int playground_request(const char *request)
+{
+	static const char header[] = "X-Fruit-Jam-Playground: 1";
+	const char *line = strchr(request, '\n');
+
+	while (line) {
+		const char *end;
+		size_t len;
+
+		line++;
+		end = strchr(line, '\n');
+		if (!end)
+			break;
+		len = (size_t)(end - line);
+		if (len && end[-1] == '\r')
+			len--;
+		if (!len)
+			break;
+		if (len == sizeof(header) - 1 && !strncasecmp(line, header, len))
+			return 1;
+		line = end;
+	}
+	return 0;
+}
+
 static void serve_client(int client)
 {
 	struct sockaddr_in peer;
 	socklen_t peer_len = sizeof(peer);
 	char remote_addr[32] = "127.0.0.1";
 	unsigned int remote_port = 0;
-	char req[512];
+	char req[1024];
 	char method[8];
 	char target[192];
 	char proto[16];
@@ -336,7 +371,13 @@ static void serve_client(int client)
 		query = "";
 
 	if (!loopback) {
-		if (target[0] != '/' || !strncmp(target, "/cgi-bin/", 9))
+		if (!strcmp(target, "/cgi-bin/fruitjam.cgi") && playground_request(req))
+			(void)serve_cgi(client, PLAYGROUND_CGI, method, query, proto,
+					remote_addr, remote_port, 1);
+		else if (!strcmp(target, PLAYGROUND_PREFIX) || !strcmp(target, PLAYGROUND_PREFIX "/") ||
+			 !strcmp(target, PLAYGROUND_PREFIX "/index.html"))
+			(void)serve_file_root(client, PLAYGROUND_ROOT, "/index.html");
+		else if (target[0] != '/' || !strncmp(target, "/cgi-bin/", 9))
 			send_error(client, 404, "Not Found");
 		else
 			(void)serve_file_root(client, SD_WEB_ROOT, target);
@@ -344,14 +385,14 @@ static void serve_client(int client)
 	}
 
 	if (!strcmp(target, "/cgi-bin/env.cgi")) {
-		(void)serve_cgi(client, "/www/cgi-bin/env.cgi", method, query, proto,
-				remote_addr, remote_port);
+		(void)serve_cgi(client, ENV_CGI, method, query, proto,
+				remote_addr, remote_port, 0);
 	} else if (!strcmp(target, "/cgi-bin/fruitjam.cgi")) {
 		if (query_has_bootsel_action(query))
 			(void)serve_direct_bootsel(client);
 		else
-			(void)serve_cgi(client, "/www/cgi-bin/fruitjam.cgi", method,
-					query, proto, remote_addr, remote_port);
+			(void)serve_cgi(client, PLAYGROUND_CGI, method,
+					query, proto, remote_addr, remote_port, 0);
 	} else {
 		(void)serve_file(client, target);
 	}

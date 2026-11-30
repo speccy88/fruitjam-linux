@@ -441,7 +441,8 @@ echo "ok berry JSON helper"
 echo "== loopback http route host test =="
 sd_www="$tmp/sd-www"
 playground_www="$tmp/playground-www"
-mkdir -p "$sd_www" "$playground_www"
+mkdir -p "$sd_www" "$playground_www/cgi-bin"
+cp "$tmp/fruitjam-web.cgi" "$playground_www/cgi-bin/fruitjam.cgi"
 printf 'USER_SD_INDEX\n' > "$sd_www/index.html"
 printf 'PLAYGROUND_INDEX\n' > "$playground_www/index.html"
 cc -Wall -Wextra -Wno-deprecated-declarations -Os \
@@ -456,11 +457,14 @@ print(s.getsockname()[1])
 s.close()
 PY
 )
-"$tmp/fruitjam-httpd" "$port" > "$tmp/fruitjam-httpd.log" 2>&1 &
+"$tmp/fruitjam-httpd" "$port" --lan > "$tmp/fruitjam-httpd.log" 2>&1 &
 httpd_pid=$!
 python3 - "$port" <<'PY'
 import sys
 import time
+import json
+import socket
+import urllib.error
 import urllib.request
 
 port = int(sys.argv[1])
@@ -482,6 +486,39 @@ while time.time() < deadline:
         time.sleep(0.1)
 else:
     raise SystemExit(f"fruitjam-httpd route test failed: {last_error}")
+
+# A UDP connect identifies the local interface without sending traffic.
+with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as harness:
+    try:
+        harness.connect(("192.0.2.1", 9))
+    except OSError:
+        print("LAN route test skipped because no non-loopback interface is available")
+        sys.exit(0)
+    lan_ip = harness.getsockname()[0]
+lan = f"http://{lan_ip}:{port}"
+fetch = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+for path in ("/playground", "/playground/", "/playground/index.html"):
+    with fetch.open(lan + path, timeout=2) as response:
+        assert response.read() == b"PLAYGROUND_INDEX\n"
+with fetch.open(lan + "/", timeout=2) as response:
+    assert response.read() == b"USER_SD_INDEX\n"
+
+cgi = "/cgi-bin/fruitjam.cgi?action="
+headers = {"X-Fruit-Jam-Playground": "1"}
+with fetch.open(urllib.request.Request(lan + cgi + "status", headers=headers), timeout=2) as response:
+    assert response.headers["X-Fruit-Jam-Playground"] == "lan"
+    assert json.load(response)["control"]["mode"] == "direct-cgi"
+for action in ("berry-run", "%62ootsel", "usbhost"):
+    with fetch.open(urllib.request.Request(lan + cgi + action, headers=headers), timeout=2) as response:
+        assert json.load(response)["error"] == "This action is available from the board console."
+for path in (cgi + "status", "/cgi-bin/env.cgi", "/playground/cgi-bin/fruitjam.cgi"):
+    try:
+        fetch.open(lan + path, timeout=2)
+    except urllib.error.HTTPError as exc:
+        assert exc.code == 404
+    else:
+        raise AssertionError(f"unexpected LAN access to {path}")
 PY
 kill "$httpd_pid"
 wait "$httpd_pid" 2>/dev/null || true
@@ -2543,7 +2580,7 @@ if "sd_web_root" not in services or "Fruit Jam stuff" not in services:
     raise SystemExit("fruitjam-services missing SD web placeholder setup")
 if "access(sd_index_path, F_OK)" not in services:
     raise SystemExit("fruitjam-services would overwrite user SD index.html")
-if "INADDR_LOOPBACK" not in httpd or "/www/cgi-bin/fruitjam.cgi" not in httpd:
+if "INADDR_LOOPBACK" not in httpd or 'PLAYGROUND_ROOT "/cgi-bin/fruitjam.cgi"' not in httpd:
     raise SystemExit("fruitjam-httpd missing loopback CGI support")
 if "SD_WEB_ROOT" not in httpd or "PLAYGROUND_PREFIX" not in httpd:
     raise SystemExit("fruitjam-httpd missing SD-root /playground split")

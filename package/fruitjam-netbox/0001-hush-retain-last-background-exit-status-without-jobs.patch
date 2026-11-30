@@ -1,0 +1,22 @@
+Subject: [PATCH] hush: retain the last background exit status without jobs
+
+The compact Fruit Jam shell omits job control. It still implements wait
+and can reap the most recent background process while running another
+command. Save its status independently of the job table so a subsequent
+wait for that PID does not incorrectly report success.
+
+--- a/shell/hush.c
++++ b/shell/hush.c
+@@ -9011,6 +9011,12 @@
+ 	int i, dead;
+ 
+ 	dead = WIFEXITED(status) || WIFSIGNALED(status);
++#if !ENABLE_HUSH_JOB
++	if (dead && G.last_bg_pid == childpid) {
++		G.last_bg_pid_exitcode = WIFSIGNALED(status)
++			? 128 | WTERMSIG(status) : WEXITSTATUS(status);
++	}
++#endif
+ 
+ #if DEBUG_JOBS
+ 	if (WIFSTOPPED(status))

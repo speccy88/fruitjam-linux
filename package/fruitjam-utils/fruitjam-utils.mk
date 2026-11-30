@@ -122,11 +122,12 @@ define FRUITJAM_UTILS_BUILD_CMDS
 		$(@D)/fruitjam-httpd.c
 	$(FRUITJAM_UTILS_BUILD_FTP_TELNET)
 	$(TARGET_CROSS)flthdr -s 4096 \
+		$(@D)/fruitjam-du \
+		$(@D)/fruitjam-rm \
 		$(@D)/fruitjamctl \
 		$(@D)/fruitjam-env.cgi \
 		$(@D)/fruitjam-i2c \
 		$(@D)/fruitjam-adc \
-		$(@D)/fruitjam-usbhost \
 		$(@D)/fruitjam-dvi \
 		$(@D)/mosquitto_pub \
 		$(@D)/mosquitto_sub \
@@ -134,17 +135,16 @@ define FRUITJAM_UTILS_BUILD_CMDS
 		$(@D)/fruitjam-buttonlog \
 		$(@D)/fruitjam-rtttl \
 		$(@D)/fruitjam-wavplay
-	$(TARGET_CROSS)flthdr -s 1024 \
+	$(TARGET_CROSS)flthdr -s 16384 $(@D)/fruitjam-usbhost
+	$(TARGET_CROSS)flthdr -s 8192 $(@D)/fruitjam-web.cgi
+	$(TARGET_CROSS)flthdr -s 4096 \
 			$(@D)/fruitjam-nc \
 			$(@D)/fruitjam-uart-login \
 			$(@D)/fruitjam-mem \
 			$(@D)/fruitjam-uptime \
-			$(@D)/fruitjam-du \
 			$(@D)/fruitjam-ps \
 			$(@D)/fruitjam-pgrep \
 			$(@D)/fruitjam-hidkeys \
-			$(@D)/fruitjam-web.cgi \
-			$(@D)/fruitjam-rm \
 			$(@D)/fruitjam-berry-run \
 			$(@D)/fruitjam-berry-json \
 			$(@D)/fruitjam-wget \

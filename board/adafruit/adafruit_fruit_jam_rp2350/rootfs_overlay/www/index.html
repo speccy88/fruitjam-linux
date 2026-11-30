@@ -6,6 +6,7 @@
   <meta http-equiv="Cache-Control" content="no-store">
   <meta http-equiv="Pragma" content="no-cache">
   <title>Fruit Jam</title>
+  <link rel="icon" href="data:,">
   <style>
     :root {
       color-scheme: dark;
@@ -246,6 +247,8 @@
       text-decoration: none;
     }
 
+    [hidden] { display: none !important; }
+
     @media (max-width: 850px) {
       main { grid-template-columns: 1fr; }
       section, .wide { grid-column: 1; }
@@ -262,7 +265,7 @@
     <h1>Fruit Jam</h1>
     <div class="row">
       <button id="refresh" class="primary" type="button">Refresh</button>
-      <a id="envLink" href="/cgi-bin/env.cgi">CGI env</a>
+      <a id="envLink" data-local href="/cgi-bin/env.cgi">CGI env</a>
     </div>
   </header>
 
@@ -286,7 +289,7 @@
       <pre id="pixelOut">Ready.</pre>
     </section>
 
-    <section>
+    <section data-local>
       <div class="head">
         <h2>RTTTL</h2>
         <div class="row">
@@ -300,7 +303,7 @@
       <pre id="rtttlOut">Ready.</pre>
     </section>
 
-    <section>
+    <section data-local>
       <div class="head">
         <h2>WAVs</h2>
         <div class="row">
@@ -318,7 +321,7 @@
       <pre id="wavOut">Loading.</pre>
     </section>
 
-    <section>
+    <section data-local>
       <div class="head">
         <h2>DVI</h2>
         <div class="row">
@@ -336,7 +339,7 @@
       <pre id="dviOut">Ready.</pre>
     </section>
 
-    <section>
+    <section data-local>
       <div class="head">
         <h2>USB Host</h2>
         <div class="row">
@@ -357,7 +360,7 @@
       <pre id="usbhostOut">Ready.</pre>
     </section>
 
-    <section class="wide">
+    <section class="wide" data-local>
       <div class="head">
         <h2>Berry</h2>
         <div class="row">
@@ -371,7 +374,7 @@
       <pre id="berryOut">Loading.</pre>
     </section>
 
-    <section>
+    <section data-local>
       <div class="head">
         <h2>I2C</h2>
         <button id="scanI2c" type="button">Check</button>
@@ -401,14 +404,14 @@
     <section>
       <div class="head"><h2>Buttons</h2></div>
       <div class="chips" id="buttons"></div>
-      <div class="row" style="margin-top:10px">
+      <div class="row" style="margin-top:10px" data-local>
         <button data-button="button1" type="button">Test B1</button>
         <button data-button="button2" type="button">Test B2</button>
         <button data-button="button3" type="button">Test B3</button>
       </div>
     </section>
 
-    <section>
+    <section data-local>
       <div class="head">
         <h2>Recovery</h2>
         <button id="bootsel" class="danger" type="button">BOOTSEL</button>
@@ -436,6 +439,7 @@
     const $ = (s) => document.querySelector(s);
     const $$ = (s) => Array.from(document.querySelectorAll(s));
     const logLines = [];
+    let lanPlayground = false;
     let chain = Promise.resolve();
     let pixels = ["#ff0033", "#ffb000", "#00d084", "#0099ff", "#aa55ff"];
 
@@ -467,9 +471,14 @@
       try {
         const res = await fetch(api + "?" + new URLSearchParams(params), {
           cache: "no-store",
+          headers: boardOrigin ? {} : { "X-Fruit-Jam-Playground": "1" },
           signal: controller.signal
         });
         if (!res.ok) throw new Error("HTTP " + res.status);
+        if (res.headers.get("X-Fruit-Jam-Playground") === "lan" && !lanPlayground) {
+          lanPlayground = true;
+          $$("[data-local]").forEach((node) => { node.hidden = true; });
+        }
         return await res.json();
       } catch (err) {
         if (err.name === "AbortError") throw new Error("request timed out");
@@ -941,7 +950,7 @@
     }
 
     async function initialLoad() {
-      if (await refresh()) {
+      if (await refresh() && !lanPlayground) {
         await loadBerry();
         await loadWavs();
       }

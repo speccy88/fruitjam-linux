@@ -14,7 +14,7 @@ ssh fruitjam "micropython /mnt/sd/demo.py"
 sftp fruitjam
 ```
 
-Pairing creates a dedicated Windows Ed25519 identity, sends its public key to the SD card, and pins the board's persistent public host key over USB. Re-run pairing if the DHCP address changes. The board admits one SSH, SCP or SFTP connection at a time on TCP 22. The hosted image omits the FTP server and Telnet utilities. Put user pages in `/mnt/sd/www` and visit `http://<wlan0-address>/` from the LAN. CGI accepts requests through loopback.
+Pairing creates a dedicated Windows Ed25519 identity, sends its public key to the SD card, and pins the board's persistent public host key over USB. Re-run pairing if the DHCP address changes. The board admits one SSH, SCP or SFTP connection at a time on TCP 22. The hosted image omits the FTP server and Telnet utilities. Put user pages in `/mnt/sd/www` and visit `http://<wlan0-address>/` from the LAN. Open `http://<wlan0-address>/playground` for live status, the three button states, NeoPixel controls, and ADC reads. The board's loopback playground provides the full set of controls, including Berry scripts and BOOTSEL.
 
 Use `ifconfig wlan0` to see the current IPv4 address and interface counters. The Linux USB console remains available at 115200 baud. On the Windows test PC it enumerated as COM13.
 
@@ -33,6 +33,8 @@ ssh -t fruitjam "kilo /mnt/sd/demo.py"
 ```
 
 Type to edit. Press Ctrl+S to save, Ctrl+F to find text, and Ctrl+Q to quit. Kilo uses the terminal's reported dimensions, with an 80×24 fallback on serial consoles and SSH sessions that supply no dimensions.
+
+Kilo accepts regular text files up to 16 KiB of editor text, including line endings and charging each tab as eight bytes. It also limits documents to 384 rows and 1,024 bytes per line. Saving writes to a temporary file in the same directory, flushes it, and replaces the original only after those steps succeed. If the filesystem runs out of space, free some space and press Ctrl+S again. Saving through symbolic links or to multiply linked files is unsupported.
 
 ## MicroPython and web requests
 
@@ -54,6 +56,8 @@ The shell command `wget -O /mnt/sd/example.html https://example.com/` uses the s
 
 The no-MMU kernel reserves 1 MiB early in boot. It keeps 896 KiB available for executable mappings and lets ordinary private buffers use the upper 128 KiB when general RAM fragments. Closing a program releases its pages for reuse. The hosted profile also reduces the TCP source-port selection table from 256 KiB to 16 KiB. MicroPython has a separate bounded heap. Import Python modules from `/usr/lib/micropython` or put your own modules in `/mnt/sd/lib`.
 
+The Hosted image bounds its RAM-backed filesystems to 128 KiB on `/tmp`, 96 KiB on `/run`, and 64 KiB on `/dev/shm`. Each limit includes file data and a page per inode. A sparse file consumes capacity according to its logical length. An unlinked file held open by a process or a shared mapping retains its charge until that reference is released. Check available space with `df -k /tmp /run /dev/shm` and use `/mnt/sd` for larger files.
+
 ## Build and program
 
 Build the C6 image with `scripts/build-fruitjam-hosted-c6.sh`. Use the repository's Docker Buildroot workflow for Linux, selecting the hosted defconfig and a clean target output when switching profiles. Export `bootloader.bin`, `Image`, `adafruit_fruit_jam_rp2350_hosted.dtb`, `rootfs.tar` and `flash-image.bin` together. Convert the BIN with `picotool uf2 convert flash-image.bin flash-image.uf2 --family rp2350-riscv`. Run `python scripts/validate-fruitjam-hosted.py <export-directory>`.
@@ -63,6 +67,26 @@ In Fruit Jam ESP32-C6 Firmware Manager, select the custom merged C6 binary at of
 For a Windows passthrough that needs DTR asserted, see the [C6 programming and backup commands](../board/adafruit/adafruit_fruit_jam_rp2350/hosted-c6/WINDOWS.md).
 
 The Windows acceptance run uses `py -3.12 scripts/fruitjam-hosted-smoke.py --ip <wlan0-address> --minutes 60`. It checks both modern and classic SCP, verifies that TCP ports 21 and 23 refuse connections, and then runs repeated SFTP transfers for the requested duration. Each cycle compares file hashes and fetches the board's web page while MicroPython holds an HTTPS connection open over SSH. The test records Linux uptime and `/proc/buddyinfo` on each cycle. Use the serial console to check the kernel log for allocation failures.
+
+### CLI and filesystem regression
+
+Run the suite from the host with the pinned `fruitjam` SSH alias and the Linux USB CDC console free. It creates uniquely named scratch directories on the microSD and RAM-backed filesystems and fills the bounded `/tmp` during the editor test. Run it while other users and programs are idle.
+
+```powershell
+python scripts/fruitjam-cli-stress.py --cdc COM13 --cycles 8 --ramfs-probe path/to/ramtest
+```
+
+To check a userspace build before flashing it, put its `hush` and `kilo` executables in a temporary directory on an executable filesystem on the board and pass that directory with `--bin-dir`. The suite runs those two binaries and searches the same directory first for other utilities. The board runs its installed kernel and services throughout the check.
+
+Build `scripts/fruitjam-ramfs-test.c` using the Hosted Buildroot output's `host/bin/riscv32-linux-gcc -Os -fPIC -static -Wl,-elf2flt=-r` and set the probe's stack to 4 KiB with the matching `riscv32-linux-flthdr -s 4096`. The optional probe verifies shared mappings, sparse-write rejection, truncate, file lifetime after unlink, and reclamation on each bounded mount. The main suite runs file operations, process and shell checks, application calls, and memory-allocation recovery over both SSH and USB CDC. It downloads each 9 MiB copy for host-side SHA-256 verification, checks that the boot ID and OOM-kill count stay unchanged, and compares timestamped kernel diagnostics with those present at the start of the run.
+
+### November 30, 2026 physical checks
+
+With one page free on `/tmp`, the earlier Kilo build reported writing 16 bytes but replaced the file with an empty file. The corrected build uses checked writes before replacing the original. The same test over Windows SSH reported ENOSPC, left the original bytes intact, removed its staging file, and saved the pending edits when space was freed. A separate USB CDC session opened a new microSD file, saved the expected text, and exited. The OOM-kill count remained zero. The RP2350 image used for those checks was verified by `picotool` and had UF2 SHA-256 `097598353d689b8b07760e386d9cd20fa6ff95cfdab66d2c3700d3ae765d6fb7`.
+
+The scratch filesystem probe passed on `/tmp`, `/run`, and `/dev/shm` before the editor change. The probe kept a shared mapping live after unlink and checked that capacity returned after unmapping. It also verified that failed writes and truncates left the mapping contents and accounting intact.
+
+The compact Hush shell previously returned zero for the most recent background child after it had already been reaped. The source fix keeps that child's status in builds that omit job control. The CLI suite exercises a normal nonzero exit and termination by signal.
 
 ## Kilo image verification on November 29, 2026
 

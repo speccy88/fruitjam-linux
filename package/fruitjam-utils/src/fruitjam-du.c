@@ -15,7 +15,7 @@
 #include <sys/types.h>
 #include <unistd.h>
 
-#define PATH_BUF 512
+#include "fruitjam-walk.h"
 
 struct options {
 	int summarize;
@@ -27,23 +27,11 @@ struct options {
 struct walk_result {
 	unsigned long long blocks_512;
 	unsigned long long bytes;
-	int errors;
 };
 
 static void usage(FILE *out)
 {
 	fprintf(out, "usage: fruitjam-du [-s] [-a] [-b] [json] [PATH...]\n");
-}
-
-static int join_path(const char *parent, const char *name, char *out, size_t len)
-{
-	int ret;
-
-	if (!strcmp(parent, "/"))
-		ret = snprintf(out, len, "/%s", name);
-	else
-		ret = snprintf(out, len, "%s/%s", parent, name);
-	return ret > 0 && (size_t)ret < len ? 0 : -1;
 }
 
 static unsigned long long stat_blocks_512(const struct stat *st)
@@ -107,55 +95,26 @@ static void print_entry(const char *path, const struct walk_result *res,
 	}
 }
 
-static struct walk_result walk_path(const char *path, const struct options *opts,
-				    int top, int *first_json)
+struct du_walk {
+	const struct options *opts;
+	int first_json;
+	struct walk_result level[FJ_LEVELS];
+};
+
+static int count_entry(const char *path, const struct stat *st, unsigned depth, void *arg)
 {
-	struct walk_result total = { 0, 0, 0 };
-	struct stat st;
-
-	if (lstat(path, &st) < 0) {
-		fprintf(stderr, "du: %s: %s\n", path, strerror(errno));
-		total.errors = 1;
-		return total;
+	struct du_walk *walk = arg;
+	struct walk_result *total = &walk->level[depth];
+	total->blocks_512 += stat_blocks_512(st);
+	total->bytes += (unsigned long long)st->st_size;
+	if (!depth || (!walk->opts->summarize && (walk->opts->all || S_ISDIR(st->st_mode))))
+		print_entry(path, total, walk->opts, &walk->first_json);
+	if (depth) {
+		walk->level[depth - 1].blocks_512 += total->blocks_512;
+		walk->level[depth - 1].bytes += total->bytes;
 	}
-
-	total.blocks_512 = stat_blocks_512(&st);
-	total.bytes = (unsigned long long)st.st_size;
-
-	if (S_ISDIR(st.st_mode)) {
-		DIR *dir = opendir(path);
-		struct dirent *de;
-
-		if (!dir) {
-			fprintf(stderr, "du: %s: %s\n", path, strerror(errno));
-			total.errors = 1;
-		} else {
-			while ((de = readdir(dir))) {
-				char child[PATH_BUF];
-				struct walk_result child_res;
-
-				if (!strcmp(de->d_name, ".") ||
-				    !strcmp(de->d_name, ".."))
-					continue;
-				if (join_path(path, de->d_name, child,
-					      sizeof(child)) < 0) {
-					fprintf(stderr, "du: path too long: %s/%s\n",
-						path, de->d_name);
-					total.errors = 1;
-					continue;
-				}
-				child_res = walk_path(child, opts, 0, first_json);
-				total.blocks_512 += child_res.blocks_512;
-				total.bytes += child_res.bytes;
-				total.errors |= child_res.errors;
-			}
-			closedir(dir);
-		}
-	}
-
-	if (top || (!opts->summarize && (opts->all || S_ISDIR(st.st_mode))))
-		print_entry(path, &total, opts, first_json);
-	return total;
+	memset(total, 0, sizeof(*total));
+	return 0;
 }
 
 int main(int argc, char **argv)
@@ -163,7 +122,9 @@ int main(int argc, char **argv)
 	struct options opts = { 0, 0, 0, 0 };
 	int i;
 	int paths = 0;
-	int first_json = 1;
+	static struct du_walk walk;
+	walk.opts = &opts;
+	walk.first_json = 1;
 	int errors = 0;
 
 	for (i = 1; i < argc; i++) {
@@ -193,23 +154,17 @@ int main(int argc, char **argv)
 	}
 
 	if (opts.json)
-		printf("{\"ok\":true,\"unit\":\"%s\",\"entries\":[",
+		printf("{\"unit\":\"%s\",\"entries\":[",
 		       opts.bytes ? "bytes" : "kB");
 
 	for (; i < argc; i++) {
-		struct walk_result res = walk_path(argv[i], &opts, 1,
-						   &first_json);
-
 		paths++;
-		errors |= res.errors;
+		errors |= fj_walk(argv[i], 1, 0, count_entry, &walk);
 	}
-	if (!paths) {
-		struct walk_result res = walk_path(".", &opts, 1, &first_json);
-
-		errors |= res.errors;
-	}
+	if (!paths)
+		errors |= fj_walk(".", 1, 0, count_entry, &walk);
 
 	if (opts.json)
-		printf("]}\n");
+		printf("],\"ok\":%s}\n", errors ? "false" : "true");
 	return errors ? 1 : 0;
 }

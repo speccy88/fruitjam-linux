@@ -216,10 +216,9 @@ static void json_error(const char *message)
 
 static void json_header(void)
 {
-	puts("Content-Type: application/json");
-	puts("Access-Control-Allow-Origin: *");
-	puts("Cache-Control: no-store");
-	putchar('\n');
+	fputs("Content-Type: application/json\r\n"
+	      "Access-Control-Allow-Origin: *\r\n"
+	      "Cache-Control: no-store\r\n\r\n", stdout);
 }
 
 static int read_text_file(const char *path, char *buf, size_t len)
@@ -1373,10 +1372,16 @@ static void action_button_test(void)
 int main(void)
 {
 	const char *action;
+	const char *lan = getenv("FRUITJAM_PLAYGROUND_LAN");
 
 	json_header();
 	parse_query();
 	action = param("action");
+	if (lan && !strcmp(lan, "1") && action && *action &&
+	    strcmp(action, "status") && strcmp(action, "neopixels") && strcmp(action, "adc")) {
+		json_error("This action is available from the board console.");
+		return 0;
+	}
 	if (!action || !*action || !strcmp(action, "status"))
 		action_status();
 	else if (!strcmp(action, "neopixels"))

@@ -72,6 +72,10 @@ static int parse_url(const char *url, struct url_parts *out)
 		out->port = (int)port;
 	}
 
+	if (strlen(slash) >= sizeof(out->path)) {
+		fprintf(stderr, "wget: URL path too long\n");
+		return -1;
+	}
 	if (*slash)
 		snprintf(out->path, sizeof(out->path), "%s", slash);
 	else
@@ -249,7 +253,7 @@ static int ci_starts_with(const char *s, const char *prefix)
 	return 1;
 }
 
-static long parse_content_length(const char *headers)
+static long long parse_content_length(const char *headers)
 {
 	const char *p = headers;
 
@@ -257,7 +261,7 @@ static long parse_content_length(const char *headers)
 		const char *line = p;
 		const char *end = strchr(p, '\n');
 		char *num_end;
-		long value;
+		long long value;
 
 		if (!end)
 			end = p + strlen(p);
@@ -265,8 +269,9 @@ static long parse_content_length(const char *headers)
 			line += strlen("Content-Length:");
 			while (*line == ' ' || *line == '\t')
 				line++;
-			value = strtol(line, &num_end, 10);
-			if (num_end != line && value >= 0)
+			errno = 0;
+			value = strtoll(line, &num_end, 10);
+			if (!errno && num_end != line && value >= 0)
 				return value;
 		}
 		p = *end ? end + 1 : end;
@@ -291,8 +296,8 @@ static int fetch(const struct url_parts *url, int outfd)
 	char buf[256];
 	char headers[1024];
 	size_t header_len = 0;
-	long content_length = -1;
-	long body_written = 0;
+	long long content_length = -1;
+	long long body_written = 0;
 	int in_header = 1;
 	int sock;
 	int len;
@@ -351,7 +356,7 @@ static int fetch(const struct url_parts *url, int outfd)
 				if (content_length >= 0 && body_written >= content_length)
 					break;
 				if (content_length >= 0 &&
-				    body_written + (long)body_len > content_length)
+				    (long long)body_len > content_length - body_written)
 					body_len = (size_t)(content_length - body_written);
 				if (body_len == 0)
 					break;
@@ -371,7 +376,7 @@ static int fetch(const struct url_parts *url, int outfd)
 	if (in_header) {
 		fprintf(stderr, "wget: incomplete HTTP response\n");
 		ret = 1;
-	} else if (status < 200 || status >= 400) {
+	} else if (status < 200 || status >= 300) {
 		fprintf(stderr, "wget: server returned HTTP %d\n", status);
 		ret = 1;
 	} else if (content_length >= 0 && body_written < content_length) {
@@ -421,7 +426,9 @@ int main(int argc, char **argv)
 	}
 
 	ret = fetch(&url, outfd);
-	if (outfd != STDOUT_FILENO)
-		close(outfd);
+	if (outfd != STDOUT_FILENO && close(outfd) < 0) {
+		perror("wget: close output");
+		ret = 1;
+	}
 	return ret;
 }

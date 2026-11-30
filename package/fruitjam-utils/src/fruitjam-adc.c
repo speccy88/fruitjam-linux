@@ -8,7 +8,7 @@
 
 #include <dirent.h>
 #include <errno.h>
-#include <limits.h>
+#include <fcntl.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -45,7 +45,7 @@ static int parse_channel(const char *arg, unsigned int *channel)
 
 	errno = 0;
 	value = strtoul(arg, &end, 0);
-	if (errno || *end || value > FRUITJAM_ADC_TEMP_CH) {
+	if (errno || end == arg || *end || value > FRUITJAM_ADC_TEMP_CH) {
 		fprintf(stderr, "fruitjam-adc: invalid channel '%s'\n", arg);
 		return -1;
 	}
@@ -54,12 +54,12 @@ static int parse_channel(const char *arg, unsigned int *channel)
 	return 0;
 }
 
-static int parse_samples(int argc, char **argv, int *samples)
+static int parse_samples(int argc, char **argv, int first, int *samples)
 {
 	int i;
 
 	*samples = 1;
-	for (i = 1; i < argc; i++) {
+	for (i = first; i < argc; i++) {
 		if (!strcmp(argv[i], "--samples")) {
 			char *end;
 			long value;
@@ -75,77 +75,67 @@ static int parse_samples(int argc, char **argv, int *samples)
 				return -1;
 			}
 			*samples = (int)value;
+		} else {
+			fprintf(stderr, "fruitjam-adc: unknown argument '%s'\n", argv[i]);
+			return -1;
 		}
 	}
 	return 0;
 }
 
-static int path_has_attr(const char *dir, const char *attr)
+static int adc_dir_at(int parent, const char *name, const char *attr)
 {
-	char path[PATH_MAX];
+	int fd = openat(parent, name, O_RDONLY | O_DIRECTORY);
 	struct stat st;
 
-	snprintf(path, sizeof(path), "%s/%s", dir, attr);
-	return stat(path, &st) == 0;
-}
-
-static int find_adc_sysfs(char *dir, size_t dir_size, const char *attr)
-{
-	const char *env = getenv("FRUITJAM_ADC_SYSFS");
-	DIR *d;
-	struct dirent *de;
-
-	if (env && path_has_attr(env, attr)) {
-		snprintf(dir, dir_size, "%s", env);
-		return 0;
-	}
-
-	if (path_has_attr(FRUITJAM_ADC_SYSFS_DEFAULT, attr)) {
-		snprintf(dir, dir_size, "%s", FRUITJAM_ADC_SYSFS_DEFAULT);
-		return 0;
-	}
-
-	d = opendir("/sys/bus/platform/devices");
-	if (!d) {
-		fprintf(stderr, "fruitjam-adc: open platform sysfs: %s\n", strerror(errno));
+	if (fd >= 0 && fstatat(fd, attr, &st, 0) < 0) {
+		close(fd);
 		return -1;
 	}
-
-	while ((de = readdir(d))) {
-		char candidate[PATH_MAX];
-
-		if (de->d_name[0] == '.')
-			continue;
-		snprintf(candidate, sizeof(candidate), "/sys/bus/platform/devices/%s",
-			 de->d_name);
-		if (path_has_attr(candidate, attr)) {
-			snprintf(dir, dir_size, "%s", candidate);
-			closedir(d);
-			return 0;
-		}
-	}
-
-	closedir(d);
-	fprintf(stderr, "fruitjam-adc: ADC sysfs attribute '%s' not found\n", attr);
-	return -1;
+	return fd;
 }
 
-static int read_uint_attr(const char *dir, const char *attr, unsigned int *value)
+static int find_adc_sysfs(const char *attr)
 {
-	char path[PATH_MAX];
+	const char *env = getenv("FRUITJAM_ADC_SYSFS");
+	int fd = env ? adc_dir_at(AT_FDCWD, env, attr) : -1;
+	if (fd < 0)
+		fd = adc_dir_at(AT_FDCWD, FRUITJAM_ADC_SYSFS_DEFAULT, attr);
+	if (fd >= 0)
+		return fd;
+
+	DIR *d = opendir("/sys/bus/platform/devices");
+	if (d) {
+		struct dirent *de;
+		while ((de = readdir(d))) {
+			if (de->d_name[0] != '.')
+				fd = adc_dir_at(dirfd(d), de->d_name, attr);
+			if (fd >= 0)
+				break;
+		}
+		closedir(d);
+	}
+	if (fd < 0)
+		fprintf(stderr, "fruitjam-adc: ADC sysfs attribute '%s' not found\n", attr);
+	return fd;
+}
+
+static int read_uint_attr(int dir, const char *attr, unsigned int *value)
+{
 	char buf[64];
 	FILE *fp;
 	char *end;
 	unsigned long parsed;
 
-	snprintf(path, sizeof(path), "%s/%s", dir, attr);
-	fp = fopen(path, "r");
+	int fd = openat(dir, attr, O_RDONLY);
+	fp = fd >= 0 ? fdopen(fd, "r") : NULL;
 	if (!fp) {
-		fprintf(stderr, "fruitjam-adc: open %s: %s\n", path, strerror(errno));
+		fprintf(stderr, "fruitjam-adc: open %s: %s\n", attr, strerror(errno));
+		if (fd >= 0) close(fd);
 		return -1;
 	}
 	if (!fgets(buf, sizeof(buf), fp)) {
-		fprintf(stderr, "fruitjam-adc: read %s failed\n", path);
+		fprintf(stderr, "fruitjam-adc: read %s failed\n", attr);
 		fclose(fp);
 		return -1;
 	}
@@ -154,7 +144,7 @@ static int read_uint_attr(const char *dir, const char *attr, unsigned int *value
 	errno = 0;
 	parsed = strtoul(buf, &end, 0);
 	if (errno || (end == buf)) {
-		fprintf(stderr, "fruitjam-adc: invalid value from %s\n", path);
+		fprintf(stderr, "fruitjam-adc: invalid value from %s\n", attr);
 		return -1;
 	}
 
@@ -170,7 +160,7 @@ int main(int argc, char **argv)
 	int i;
 	char raw_attr[16];
 	char mv_attr[24];
-	char sysfs[PATH_MAX];
+	int sysfs;
 
 	if (argc > 1 && (!strcmp(argv[1], "-h") || !strcmp(argv[1], "--help"))) {
 		usage(stdout);
@@ -184,14 +174,15 @@ int main(int argc, char **argv)
 		usage(stderr);
 		return 1;
 	}
-	if (parse_samples(argc, argv, &samples) < 0) {
+	if (parse_samples(argc, argv, arg, &samples) < 0) {
 		usage(stderr);
 		return 1;
 	}
 
 	snprintf(raw_attr, sizeof(raw_attr), "raw%u", channel);
 	snprintf(mv_attr, sizeof(mv_attr), "millivolts%u", channel);
-	if (find_adc_sysfs(sysfs, sizeof(sysfs), raw_attr) < 0)
+	sysfs = find_adc_sysfs(raw_attr);
+	if (sysfs < 0)
 		return 1;
 
 	for (i = 0; i < samples; i++) {

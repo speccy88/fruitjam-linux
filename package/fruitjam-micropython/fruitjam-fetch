@@ -21,7 +21,12 @@ def main(args):
         dest = sys.stdout.buffer if output == "-" else open(output, "wb")
         try:
             for data in response.iter_content():
-                dest.write(data)
+                pending = memoryview(data)
+                while len(pending):
+                    written = dest.write(pending)
+                    if not written:
+                        raise OSError("short output write")
+                    pending = pending[written:]
         finally:
             if output != "-":
                 dest.close()

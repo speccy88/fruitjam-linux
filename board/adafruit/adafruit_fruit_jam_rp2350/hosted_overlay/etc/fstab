@@ -2,8 +2,8 @@
 mtd:cramfs	/		cramfs	ro,noauto	0	0
 proc		/proc		proc	rw		0	0
 devpts		/dev/pts	devpts	gid=5,mode=620,ptmxmode=0666	0	0
-tmpfs		/dev/shm	tmpfs	mode=1777	0	0
-tmpfs		/tmp		tmpfs	mode=1777	0	0
-tmpfs		/run		tmpfs	mode=0755,nosuid,nodev	0	0
+tmpfs		/dev/shm	tmpfs	mode=1777,budget_pages=16	0	0
+tmpfs		/tmp		tmpfs	mode=1777,budget_pages=32	0	0
+tmpfs		/run		tmpfs	mode=0755,nosuid,nodev,budget_pages=24	0	0
 sysfs		/sys		sysfs	rw		0	0
 /dev/mmcblk0p1	/mnt/sd		vfat	rw,sync,fmask=0177,dmask=0077	0	0

@@ -14,7 +14,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-#define PATH_BUF 512
+#include "fruitjam-walk.h"
 
 static int opt_force;
 static int opt_recursive;
@@ -24,74 +24,19 @@ static void usage(void)
 	fprintf(stderr, "usage: rm [-f] [-r|-R] FILE...\n");
 }
 
-static int join_path(char *out, size_t out_len, const char *dir, const char *name)
+static int remove_entry(const char *path, const struct stat *st, unsigned depth, void *arg)
 {
-	int ret = snprintf(out, out_len, "%s/%s", dir, name);
-
-	if (ret < 0 || (size_t)ret >= out_len) {
-		fprintf(stderr, "rm: path too long: %s/%s\n", dir, name);
-		return -1;
+	(void)depth;
+	(void)arg;
+	if (S_ISDIR(st->st_mode) && !opt_recursive) {
+		fprintf(stderr, "rm: cannot remove '%s': is a directory\n", path);
+		return 1;
 	}
-	return 0;
-}
-
-static int remove_path(const char *path)
-{
-	struct stat st;
-
-	if (lstat(path, &st) < 0) {
-		if (!opt_force)
-			fprintf(stderr, "rm: cannot remove '%s': %s\n",
-				path, strerror(errno));
-		return opt_force && errno == ENOENT ? 0 : -1;
-	}
-
-	if (S_ISDIR(st.st_mode)) {
-		DIR *dir;
-		struct dirent *de;
-		int ret = 0;
-
-		if (!opt_recursive) {
-			fprintf(stderr, "rm: cannot remove '%s': is a directory\n",
-				path);
-			return -1;
-		}
-
-		dir = opendir(path);
-		if (!dir) {
-			if (!opt_force)
-				fprintf(stderr, "rm: cannot open '%s': %s\n",
-					path, strerror(errno));
-			return -1;
-		}
-
-		while ((de = readdir(dir)) != NULL) {
-			char child[PATH_BUF];
-
-			if (!strcmp(de->d_name, ".") || !strcmp(de->d_name, ".."))
-				continue;
-			if (join_path(child, sizeof(child), path, de->d_name) < 0 ||
-			    remove_path(child) < 0)
-				ret = -1;
-		}
-		closedir(dir);
-
-		if (rmdir(path) < 0) {
-			if (!opt_force)
-				fprintf(stderr, "rm: cannot remove '%s': %s\n",
-					path, strerror(errno));
-			ret = -1;
-		}
-		return ret;
-	}
-
-	if (unlink(path) < 0) {
-		if (!opt_force)
-			fprintf(stderr, "rm: cannot remove '%s': %s\n",
-				path, strerror(errno));
-		return -1;
-	}
-	return 0;
+	if ((S_ISDIR(st->st_mode) ? rmdir(path) : unlink(path)) == 0 ||
+	    (opt_force && errno == ENOENT))
+		return 0;
+	perror(path);
+	return 1;
 }
 
 static int parse_options(const char *arg)
@@ -113,6 +58,33 @@ static int parse_options(const char *arg)
 		}
 	}
 	return 1;
+}
+
+static int remove_operand(const char *arg)
+{
+	char path[FJ_PATH_SIZE];
+	size_t len = strlen(arg);
+	int trailing_slash = len && arg[len - 1] == '/';
+	while (len > 1 && arg[len - 1] == '/')
+		len--;
+	if (len >= sizeof(path)) {
+		fprintf(stderr, "rm: path too long: %s\n", arg);
+		return 1;
+	}
+	memcpy(path, arg, len);
+	path[len] = '\0';
+	const char *base = strrchr(path, '/');
+	base = base ? base + 1 : path;
+	if (!strcmp(path, "/") || !strcmp(base, ".") || !strcmp(base, "..")) {
+		fprintf(stderr, "rm: refusing to remove '%s'\n", arg);
+		return 1;
+	}
+	struct stat st;
+	if (trailing_slash && lstat(path, &st) == 0 && !S_ISDIR(st.st_mode)) {
+		fprintf(stderr, "rm: not a directory: %s\n", arg);
+		return 1;
+	}
+	return fj_walk(path, opt_recursive, opt_force, remove_entry, NULL);
 }
 
 int main(int argc, char **argv)
@@ -145,7 +117,7 @@ int main(int argc, char **argv)
 	}
 
 	for (i = first_path; i < argc; i++) {
-		if (remove_path(argv[i]) < 0)
+		if (remove_operand(argv[i]))
 			ret = 1;
 	}
 	return ret;

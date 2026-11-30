@@ -4,6 +4,7 @@ import { catalog, bridge, radios, download } from './firmware.mjs'
 const el = (id) => document.getElementById(id)
 let linux,
   busy = false,
+  radioChanged = false,
   target = 'rp',
   previous = '',
   started = 0
@@ -81,6 +82,7 @@ function render() {
         ['Release', image.releaseTag],
         ['Published', image.published.slice(0, 10)],
         ['Kernel', image.kernel],
+        ['Wi-Fi firmware', image.radio],
       ]
     : [
         ['Target', 'ESP32-C6 AirLift'],
@@ -209,7 +211,10 @@ for (const [id, name] of [
     target = name
     render()
   }
-el('radio').onchange = render
+el('radio').onchange = () => {
+  radioChanged = true
+  render()
+}
 el('copy').onclick = async () => {
   try {
     await navigator.clipboard.writeText(el('log').textContent)
@@ -234,6 +239,11 @@ try {
     'Invalid release manifest',
   )
   linux = m
+  if (m.radio) {
+    el('radioRequirement').textContent = 'The latest Linux release uses ' + m.radio + '.'
+    const recommended = Object.keys(radios).find((key) => radios[key].name === m.radio)
+    if (recommended && !busy && !radioChanged) el('radio').value = recommended
+  }
   el('notes').href = m.releaseURL
   log('Loaded ' + m.releaseTag)
   render()

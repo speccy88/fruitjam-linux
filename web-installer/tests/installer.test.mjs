@@ -160,10 +160,15 @@ test('manifest verifies size, executable architecture and independent digests', 
   data.writeUInt32LE(0xffffded3, 36)
   data.writeUInt32LE(0x11010142, 40)
   const hash = await digest(data)
-  assert.equal(
-    (await manifest(release, { ...asset, digest: 'sha256:' + hash }, data)).payloadBytes,
-    256,
+  const metadata = await manifest(
+    { ...release, body: 'Linux kernel: 6.15.0\nC6 firmware: ESP-Hosted-MCU 3.1.0' },
+    { ...asset, digest: 'sha256:' + hash },
+    data,
   )
+  assert.equal(metadata.payloadBytes, 256)
+  assert.equal(metadata.kernel, '6.15.0')
+  assert.equal(metadata.radio, 'ESP-Hosted-MCU 3.1.0')
+  assert.equal((await manifest(release, asset, data)).radio, null)
   await assert.rejects(manifest(release, { ...asset, digest: 'sha256:bad' }, data), /digest/)
   await assert.rejects(
     manifest({ ...release, body: 'UF2 SHA256: ' + 'a'.repeat(64) }, asset, data),

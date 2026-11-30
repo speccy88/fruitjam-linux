@@ -7,6 +7,7 @@ parser = argparse.ArgumentParser()
 parser.add_argument("url")
 parser.add_argument("--channel", default="msedge")
 parser.add_argument("--screenshot")
+parser.add_argument("--release")
 args = parser.parse_args()
 with sync_playwright() as playwright:
     browser = playwright.chromium.launch(channel=args.channel)
@@ -17,6 +18,10 @@ with sync_playwright() as playwright:
     page.wait_for_function("!document.querySelector('#linux').disabled")
     manifest = page.evaluate("async()=> (await fetch(new URL('../../fruitjam-linux-firmware/firmware/manifest.json', document.baseURI))).json()")
     assert manifest["releaseTag"] in page.locator("#spec").inner_text()
+    if args.release:
+        assert manifest["releaseTag"] == args.release
+    if manifest.get("radio"):
+        assert manifest["radio"] in page.locator("#spec").inner_text()
     with page.expect_download() as event:
         page.locator("#uf2").click()
     data = event.value.path().read_bytes()
@@ -28,6 +33,9 @@ with sync_playwright() as playwright:
     page.wait_for_function("document.querySelector('#status').textContent.includes('selection cancelled')")
     assert page.locator("#linux").is_enabled() and not page.locator("dialog").is_visible()
     page.locator("#c6Tab").click()
+    if manifest.get("radio"):
+        assert manifest["radio"] in page.locator("#radioRequirement").inner_text()
+        assert manifest["radio"] == page.locator("#radio option:checked").inner_text()
     page.locator("#radio").select_option("hosted")
     assert "ESP-Hosted-MCU" in page.locator("#spec").inner_text()
     # Load the lazy coprocessor module and its bundled dependencies.

@@ -1,6 +1,6 @@
 # Fruit Jam browser installer
 
-[Open the installer](https://speccy88.github.io/fruitjam-linux/). The Linux button programs the latest stable published UF2. The June 2026 release supports NINA. The ESP-Hosted option is for host applications built with its matching SPI transport.
+[Open the installer](https://speccy88.github.io/fruitjam-linux/). The Linux button programs the latest stable published UF2. The release card displays its required ESP32-C6 firmware when the release declares it. The June 2026 playground release uses WiFiNINA. The Hosted release uses Linux `wlan0` with ESP-Hosted-MCU. [Hosted setup guide](../docs/hosted-network.md)
 
 ## Recovery and compatibility
 
@@ -17,6 +17,8 @@ Both Pages sites publish directly from master. This repository serves /docs. The
 On the publishing Windows PC, an hourly scheduled task runs web-installer/publish.ps1 under the maintainer's account. It uses Git, Node 22+ and Git Credential Manager to update a dedicated artifact checkout. The task catches up after the PC resumes and has a single-instance policy. Run the script directly after publishing for immediate synchronization. A powered-off or signed-out host delays updates. Other systems can run the Node sync command with cron and commit the two validated files together to artifact master. Publish only after the command exits successfully. Non-fast-forward pushes fail closed.
 
 The sync script checks GitHub's latest stable release, requires exactly one matching Linux UF2, checks available digests, validates all blocks and the RISC-V boot header, then generates the manifest. The browser verifies the same SHA256 before it offers to erase. The bridge and C6 catalog are pinned separately. Review version, provenance, image size, board-specific wiring, SHA256 and C6 flash MD5 when updating them. Use clean merged C6 builds. Device backups can contain private settings.
+
+Use separate plain-text lines such as `Linux kernel: 6.15.0` and `C6 firmware: ESP-Hosted-MCU 3.1.0` in release notes to populate the manifest. Use `WiFiNINA 3.3.0` for a release that needs Adafruit's NINA firmware.
 
 To move the timer to another Windows PC, authenticate Git for the artifact repository, install Node 22 or later and run the following from the source checkout in PowerShell. Keep that checkout and the Node installation at stable paths. Check the exit status after the first run with `Get-ScheduledTaskInfo -TaskName 'Fruit Jam Pages release sync'`.
 

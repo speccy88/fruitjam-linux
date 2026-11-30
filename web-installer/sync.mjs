@@ -49,7 +49,11 @@ export async function manifest(release, asset, data) {
     board: 'Adafruit Fruit Jam RP2350B',
     architecture: 'RISC-V Hazard3',
     uf2Family: 'rp2350-riscv',
-    kernel: notes.match(/Linux \(none\) (\d+\.\d+\.\d+)/)?.[1] || null,
+    kernel:
+      notes.match(/^Linux kernel: *(\d+\.\d+\.\d+)\s*$/m)?.[1] ||
+      notes.match(/Linux \(none\) (\d+\.\d+\.\d+)/)?.[1] ||
+      null,
+    radio: notes.match(/^C6 firmware: *(ESP-Hosted-MCU 3\.1\.0|WiFiNINA 3\.3\.0)\s*$/m)?.[1] || null,
     releaseURL: release.html_url,
     assetURL: asset.browser_download_url,
     file: 'latest.uf2',

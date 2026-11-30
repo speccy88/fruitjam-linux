@@ -1,0 +1,54 @@
+Subject: [PATCH] Limit SFTP transfer windows and stack scratch on no-MMU
+
+--- a/sftp-common.h
++++ b/sftp-common.h
+@@ -26,7 +26,7 @@
+  */
+ 
+ /* Maximum packet that we are willing to send/accept */
+-#define SFTP_MAX_MSG_LENGTH	(256 * 1024)
++#define SFTP_MAX_MSG_LENGTH	(40 * 1024)
+ 
+ struct sshbuf;
+ typedef struct Attrib Attrib;
+--- a/sftp-server.c
++++ b/sftp-server.c
+@@ -1165,7 +1165,6 @@
+ 			    0, 0, NULL, NULL);
+ 			count++;
+-			/* send up to 100 entries in one message */
+-			/* XXX check packet size instead */
+-			if (count == 100)
++			/* Keep name and long-name pairs within our transfer window. */
++			if (count == 16)
+ 				break;
+ 		}
+@@ -1609,7 +1609,7 @@
+ static void
+ process_extended_copy_data(u_int32_t id)
+ {
+-	u_char buf[64*1024];
++	u_char buf[4096];
+ 	int read_handle, read_fd, write_handle, write_fd;
+ 	u_int64_t len, read_off, read_len, write_off;
+ 	int r, copy_until_eof, status = SSH2_FX_OP_UNSUPPORTED;
+@@ -1906,7 +1906,7 @@
+ 	int i, r, in, out, ch, skipargs = 0, log_stderr = 0;
+ 	ssize_t len, olen;
+ 	SyslogFacility log_facility = SYSLOG_FACILITY_AUTH;
+-	char *cp, *homedir = NULL, uidstr[32], buf[4*4096];
++	char *cp, *homedir = NULL, uidstr[32], buf[2048];
+ 	long mask;
+ 
+ 	extern char *optarg;
+@@ -2026,6 +2026,10 @@
+ 	if ((oqueue = sshbuf_new()) == NULL)
+ 		fatal_f("sshbuf_new failed");
+ 
++	if (sshbuf_set_max_size(iqueue, 2 * SFTP_MAX_MSG_LENGTH) != 0 ||
++	    sshbuf_set_max_size(oqueue, 2 * SFTP_MAX_MSG_LENGTH) != 0)
++		fatal("cannot set SFTP queue limits");
++
+ 	if (homedir != NULL) {
+ 		if (chdir(homedir) != 0) {
+ 			error("chdir to \"%s\" failed: %s", homedir,

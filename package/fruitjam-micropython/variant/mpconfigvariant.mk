@@ -1,0 +1,5 @@
+include variants/minimal/mpconfigvariant.mk
+MICROPY_PY_SOCKET = 1
+MICROPY_PY_SSL = 1
+MICROPY_SSL_MBEDTLS = 1
+MICROPY_ROM_TEXT_COMPRESSION = 0

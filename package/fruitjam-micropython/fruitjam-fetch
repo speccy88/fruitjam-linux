@@ -1,0 +1,36 @@
+#!/usr/bin/micropython
+import sys
+import requests
+
+
+def main(args):
+    if len(args) == 3 and args[0] == "-O":
+        output, url = args[1:]
+    elif len(args) == 1:
+        url = args[0]
+        output = url.split("?", 1)[0].rsplit("/", 1)[-1] or "index.html"
+        if "://" in url and "/" not in url.split("://", 1)[1]:
+            output = "index.html"
+    else:
+        print("usage: fruitjam-fetch [-O FILE|-] URL", file=sys.stderr)
+        return 2
+    with requests.get(url, stream=True) as response:
+        if not 200 <= response.status_code < 300:
+            print("HTTP", response.status_code, file=sys.stderr)
+            return 1
+        dest = sys.stdout.buffer if output == "-" else open(output, "wb")
+        try:
+            for data in response.iter_content():
+                dest.write(data)
+        finally:
+            if output != "-":
+                dest.close()
+    return 0
+
+
+try:
+    status = main(sys.argv[1:])
+except (OSError, ValueError, MemoryError) as error:
+    print("fruitjam-fetch:", error, file=sys.stderr)
+    status = 1
+sys.exit(status)

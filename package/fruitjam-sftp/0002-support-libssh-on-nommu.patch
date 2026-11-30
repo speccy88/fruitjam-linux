@@ -1,0 +1,19 @@
+Subject: [PATCH] Build unused command-spawning code on fork-less systems
+
+--- a/misc.c
++++ b/misc.c
+@@ -2823,7 +2823,13 @@
+ 	if (restore_privs != NULL)
+ 		restore_privs();
+ 
+-	switch ((pid = fork())) {
++#ifdef HAVE_FORK
++	pid = fork();
++#else
++	errno = ENOSYS;
++	pid = -1;
++#endif
++	switch (pid) {
+ 	case -1: /* error */
+ 		error("%s: fork: %s", tag, strerror(errno));
+ 		close(p[0]);

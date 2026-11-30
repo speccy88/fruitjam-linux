@@ -305,6 +305,10 @@ static void serve_client(int client)
 	char target[192];
 	char proto[16];
 	char *query;
+	struct sockaddr_in local;
+	socklen_t local_len = sizeof(local);
+	int loopback = getsockname(client, (struct sockaddr *)&local, &local_len) == 0 &&
+		       (ntohl(local.sin_addr.s_addr) >> 24) == 127;
 
 	if (getpeername(client, (struct sockaddr *)&peer, &peer_len) == 0) {
 		const char *addr = inet_ntoa(peer.sin_addr);
@@ -331,6 +335,14 @@ static void serve_client(int client)
 	else
 		query = "";
 
+	if (!loopback) {
+		if (target[0] != '/' || !strncmp(target, "/cgi-bin/", 9))
+			send_error(client, 404, "Not Found");
+		else
+			(void)serve_file_root(client, SD_WEB_ROOT, target);
+		return;
+	}
+
 	if (!strcmp(target, "/cgi-bin/env.cgi")) {
 		(void)serve_cgi(client, "/www/cgi-bin/env.cgi", method, query, proto,
 				remote_addr, remote_port);
@@ -351,6 +363,9 @@ int main(int argc, char **argv)
 	int port = DEFAULT_PORT;
 	int one = 1;
 	int srv;
+	int lan = argc == 3 && !strcmp(argv[2], "--lan");
+	if (argc > 2 && !lan)
+		return 2;
 
 	if (argc > 1) {
 		char *end;
@@ -366,7 +381,7 @@ int main(int argc, char **argv)
 	signal(SIGPIPE, SIG_IGN);
 	memset(&addr, 0, sizeof(addr));
 	addr.sin_family = AF_INET;
-	addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+	addr.sin_addr.s_addr = htonl(lan ? INADDR_ANY : INADDR_LOOPBACK);
 	addr.sin_port = htons((uint16_t)port);
 
 	srv = socket(AF_INET, SOCK_STREAM, 0);
@@ -399,6 +414,9 @@ int main(int argc, char **argv)
 			perror("fruitjam-httpd: accept");
 			break;
 		}
+		struct timeval limit = { .tv_sec = 5 };
+		setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &limit, sizeof(limit));
+		setsockopt(client, SOL_SOCKET, SO_SNDTIMEO, &limit, sizeof(limit));
 		serve_client(client);
 		close(client);
 	}

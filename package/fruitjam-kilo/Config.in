@@ -1,0 +1,8 @@
+config BR2_PACKAGE_FRUITJAM_KILO
+	bool "fruitjam-kilo"
+	depends on BR2_BINFMT_FLAT
+	help
+	  A small full-screen text editor for VT100-compatible terminals.
+	  Uses termios directly and needs no curses library.
+
+	  https://github.com/antirez/kilo

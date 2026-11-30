@@ -9,6 +9,10 @@ kernel_image="$image_dir/Image"
 bootloader="$image_dir/bootloader.bin"
 dtb="$image_dir/adafruit_fruit_jam_rp2350.dtb"
 
+if [ ! -e "$dtb" ] && [ -s "$image_dir/adafruit_fruit_jam_rp2350_hosted.dtb" ]; then
+	exec python3 "$repo/scripts/validate-fruitjam-hosted.py" "$image_dir"
+fi
+
 if [ ! -s "$rootfs" ]; then
 	echo "validate-fruitjam-image: missing $rootfs" >&2
 	exit 1

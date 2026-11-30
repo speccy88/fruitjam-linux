@@ -1,0 +1,21 @@
+#define DROPBEAR_SVR_MULTIUSER 0
+#undef DROPBEAR_SVR_PASSWORD_AUTH
+#define DROPBEAR_SVR_PASSWORD_AUTH 0
+#define DROPBEAR_SVR_LOCALTCPFWD 0
+#define DROPBEAR_SVR_REMOTETCPFWD 0
+#define DROPBEAR_SVR_LOCALSTREAMFWD 0
+#define DROPBEAR_SVR_AGENTFWD 0
+#define DROPBEAR_RSA 0
+#define DROPBEAR_ECDSA 0
+#define DROPBEAR_DH_GROUP14_SHA256 0
+#define DROPBEAR_DH_GROUP16 0
+#define DROPBEAR_ECDH 0
+#define DROPBEAR_ED25519 1
+#define DROPBEAR_CURVE25519 1
+#define DROPBEAR_REEXEC 0
+#define AUTH_TIMEOUT 45
+/* Release the single SSH slot once its final session has finished. */
+#define DROPBEAR_SVR_CHANNEL_CLOSE_GRACE 2
+/* Curve25519 is supported by the Windows client; omit the two larger KEXes. */
+#define DROPBEAR_MLKEM768 0
+#define DROPBEAR_SNTRUP761 0

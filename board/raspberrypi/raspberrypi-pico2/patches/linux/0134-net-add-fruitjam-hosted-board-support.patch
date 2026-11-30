@@ -1,0 +1,93 @@
+Connect the Fruit Jam station driver to the kernel and configure shared SPI pins.
+The driver source is installed by the fruitjam-wifi Buildroot package.
+
+diff --git a/drivers/gpio/gpio-rp2350-sio.c b/drivers/gpio/gpio-rp2350-sio.c
+index b306fde..a16628b 100644
+--- a/drivers/gpio/gpio-rp2350-sio.c
++++ b/drivers/gpio/gpio-rp2350-sio.c
+@@ -39,6 +39,7 @@
+ #define RP2350_PADS_DRIVE_4MA		BIT(4)
+ 
+ #define RP2350_DEFAULT_NGPIO		46
++#define RP2350_MAX_NGPIO		47 /* GPIO47 drives PSRAM */
+ 
+ struct rp2350_sio_gpio {
+ 	struct gpio_chip chip;
+@@ -227,7 +228,7 @@ static int rp2350_sio_gpio_probe(struct platform_device *pdev)
+ 		return PTR_ERR(sio->pads_bank0);
+ 
+ 	device_property_read_u32(&pdev->dev, "ngpios", &ngpio);
+-	if (!ngpio || ngpio > RP2350_DEFAULT_NGPIO)
++	if (!ngpio || ngpio > RP2350_MAX_NGPIO)
+ 		ngpio = RP2350_DEFAULT_NGPIO;
+ 
+ 	sio->chip.label = dev_name(&pdev->dev);
+diff --git a/drivers/misc/fruitjam_airlift_gpio.c b/drivers/misc/fruitjam_airlift_gpio.c
+index 62b598c..07df892 100644
+--- a/drivers/misc/fruitjam_airlift_gpio.c
++++ b/drivers/misc/fruitjam_airlift_gpio.c
+@@ -254,6 +254,9 @@ static void __iomem *fj_airlift_ioremap(struct platform_device *pdev,
+ 	return devm_ioremap(&pdev->dev, res->start, resource_size(res));
+ }
+ 
++/* Published only after both SPI buses have been muxed on a Hosted board. */
++bool fruitjam_hosted_pins_ready;
++
+ static int fj_airlift_probe(struct platform_device *pdev)
+ {
+ 	struct fruitjam_airlift_gpio *ag;
+@@ -281,6 +284,14 @@ static int fj_airlift_probe(struct platform_device *pdev)
+ 	ag->miscdev.fops = &fj_airlift_fops;
+ 	ag->miscdev.parent = &pdev->dev;
+ 
++	if (of_property_read_bool(pdev->dev.of_node, "adafruit,hosted-pinmux")) {
++		fj_sd_configure(ag);
++		fj_gpio_spi_input(ag, FJ_AIRLIFT_MISO_GPIO);
++		fj_gpio_spi_output(ag, FJ_AIRLIFT_SCK_GPIO);
++		fj_gpio_spi_output(ag, FJ_AIRLIFT_MOSI_GPIO);
++		smp_store_release(&fruitjam_hosted_pins_ready, true);
++		return 0;
++	}
+ 	fj_board_configure(ag);
+ 	platform_set_drvdata(pdev, ag);
+ 
+@@ -296,7 +307,8 @@ static void fj_airlift_remove(struct platform_device *pdev)
+ {
+ 	struct fruitjam_airlift_gpio *ag = platform_get_drvdata(pdev);
+ 
+-	misc_deregister(&ag->miscdev);
++	if (ag)
++		misc_deregister(&ag->miscdev);
+ }
+ 
+ static const struct of_device_id fj_airlift_of_match[] = {
+diff --git a/drivers/net/Kconfig b/drivers/net/Kconfig
+index 2715205..3323a5d 100644
+--- a/drivers/net/Kconfig
++++ b/drivers/net/Kconfig
+@@ -26,6 +26,12 @@ menuconfig NETDEVICES
+ # that for each of the symbols.
+ if NETDEVICES
+ 
++config FRUITJAM_HOSTED
++	bool "Fruit Jam ESP-Hosted SPI station"
++	depends on SPI=y && GPIOLIB && FRUITJAM_AIRLIFT_GPIO=y
++	help
++	  Linux Ethernet and ESP-Hosted RPC over the Fruit Jam ESP32-C6.
++
+ config MII
+ 	tristate
+ 
+diff --git a/drivers/net/Makefile b/drivers/net/Makefile
+index 7533325..47f2227 100644
+--- a/drivers/net/Makefile
++++ b/drivers/net/Makefile
+@@ -7,6 +7,7 @@
+ # Networking Core Drivers
+ #
+ obj-$(CONFIG_BONDING) += bonding/
++obj-$(CONFIG_FRUITJAM_HOSTED) += fruitjam_hosted.o
+ obj-$(CONFIG_IPVLAN) += ipvlan/
+ obj-$(CONFIG_IPVTAP) += ipvlan/
+ obj-$(CONFIG_DUMMY) += dummy.o
+

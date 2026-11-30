@@ -400,6 +400,15 @@ int main(int argc, char **argv)
 		return 1;
 	}
 
+	/* The hosted image shares its DNS, streaming and TLS implementation
+	 * with MicroPython. Preserve the tiny numeric HTTP path for loopback. */
+	if (access("/usr/bin/fruitjam-fetch", X_OK) == 0 &&
+	    strncmp(url_arg, "http://127.0.0.1/", 17) &&
+	    strncmp(url_arg, "http://localhost/", 17)) {
+		execv("/usr/bin/fruitjam-fetch", argv);
+		perror("wget: fruitjam-fetch");
+		return 1;
+	}
 	if (parse_url(url_arg, &url) < 0)
 		return 1;
 

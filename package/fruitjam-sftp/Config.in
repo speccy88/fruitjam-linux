@@ -1,0 +1,5 @@
+config BR2_PACKAGE_FRUITJAM_SFTP
+	bool "Fruit Jam SFTP subsystem"
+	depends on BR2_PACKAGE_DROPBEAR
+	help
+	  The standalone OpenSSH SFTP file server for Dropbear sessions.

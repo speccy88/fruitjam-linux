@@ -1,0 +1,30 @@
+#include "adafruit_fruit_jam_rp2350.dts"
+
+&cpu0 {
+	riscv,isa = "rv32imac";
+	riscv,isa-extensions = "i", "m", "a", "c";
+};
+
+&gpio0 {
+	ngpios = <47>; /* Includes C6 select on GPIO46. GPIO47 is PSRAM. */
+};
+
+&airlift_gpio {
+	/* Keep the board's SPI pin mux and SD setup. The SPI driver owns C6 GPIOs. */
+	adafruit,hosted-pinmux;
+};
+
+&spi1 {
+	cs-gpios = <&gpio0 46 1>;
+	/delete-node/ airlift@0;
+	wifi@0 {
+		compatible = "adafruit,fruitjam-esp-hosted";
+		reg = <0>;
+		spi-max-frequency = <5000000>;
+		spi-cpol;
+		spi-cpha;
+		handshake-gpios = <&gpio0 3 0>;
+		data-ready-gpios = <&gpio0 23 0>;
+		reset-gpios = <&gpio0 22 1>;
+	};
+};

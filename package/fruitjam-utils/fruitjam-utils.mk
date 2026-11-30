@@ -14,6 +14,37 @@ FRUITJAM_UTILS_TINY_CFLAGS = \
 FRUITJAM_UTILS_TINY_LDFLAGS = \
 	$(TARGET_LDFLAGS) -Wl,--gc-sections
 
+ifeq ($(BR2_PACKAGE_FRUITJAM_NETTOOLS),y)
+FRUITJAM_SERVICES_CFLAGS = -DFRUITJAM_HOSTED_PROFILE
+define FRUITJAM_HOSTED_HELPER_STACKS
+	$(TARGET_CROSS)flthdr -s 8192 $(@D)/fruitjam-httpd $(@D)/fruitjam-services $(@D)/fruitjam-wget
+endef
+FRUITJAM_UTILS_POST_BUILD_HOOKS += FRUITJAM_HOSTED_HELPER_STACKS
+define FRUITJAM_UTILS_INSTALL_FTP_TELNET
+	rm -f $(TARGET_DIR)/usr/bin/telnet $(TARGET_DIR)/usr/bin/fruitjam-shell \
+		$(TARGET_DIR)/usr/sbin/fruitjam-telnetd $(TARGET_DIR)/usr/sbin/fruitjam-ftpd
+endef
+else
+define FRUITJAM_UTILS_BUILD_FTP_TELNET
+	$(TARGET_CC) $(TARGET_CFLAGS) $(TARGET_LDFLAGS) \
+		-Wall -Wextra -Os -o $(@D)/fruitjam-ftpd $(@D)/fruitjam-ftpd.c
+	$(TARGET_CROSS)flthdr -s 4096 $(@D)/fruitjam-ftpd
+	$(TARGET_CC) $(FRUITJAM_UTILS_TINY_CFLAGS) $(FRUITJAM_UTILS_TINY_LDFLAGS) \
+		-Wall -Wextra -Os -o $(@D)/fruitjam-telnet $(@D)/fruitjam-telnet.c
+	$(TARGET_CC) $(FRUITJAM_UTILS_TINY_CFLAGS) $(FRUITJAM_UTILS_TINY_LDFLAGS) \
+		-Wall -Wextra -Os -o $(@D)/fruitjam-shell $(@D)/fruitjam-shell.c
+	$(TARGET_CC) $(FRUITJAM_UTILS_TINY_CFLAGS) $(FRUITJAM_UTILS_TINY_LDFLAGS) \
+		-Wall -Wextra -Os -o $(@D)/fruitjam-telnetd $(@D)/fruitjam-telnetd.c
+	$(TARGET_CROSS)flthdr -s 1024 $(@D)/fruitjam-telnet $(@D)/fruitjam-shell $(@D)/fruitjam-telnetd
+endef
+define FRUITJAM_UTILS_INSTALL_FTP_TELNET
+	$(INSTALL) -D -m 0755 $(@D)/fruitjam-ftpd $(TARGET_DIR)/usr/sbin/fruitjam-ftpd
+	$(INSTALL) -D -m 0755 $(@D)/fruitjam-telnet $(TARGET_DIR)/usr/bin/telnet
+	$(INSTALL) -D -m 0755 $(@D)/fruitjam-shell $(TARGET_DIR)/usr/bin/fruitjam-shell
+	$(INSTALL) -D -m 0755 $(@D)/fruitjam-telnetd $(TARGET_DIR)/usr/sbin/fruitjam-telnetd
+endef
+endif
+
 define FRUITJAM_UTILS_BUILD_CMDS
 	$(TARGET_CC) $(TARGET_CFLAGS) $(TARGET_LDFLAGS) \
 		-Wall -Wextra -Os -o $(@D)/fruitjamctl $(@D)/fruitjamctl.c
@@ -39,7 +70,7 @@ define FRUITJAM_UTILS_BUILD_CMDS
 			-Wall -Wextra -Os -o $(@D)/fruitjam-rm \
 			$(@D)/fruitjam-rm.c
 		$(TARGET_CC) $(FRUITJAM_UTILS_TINY_CFLAGS) $(FRUITJAM_UTILS_TINY_LDFLAGS) \
-			-Wall -Wextra -Os -o $(@D)/fruitjam-services $(@D)/fruitjam-services.c
+			$(FRUITJAM_SERVICES_CFLAGS) -Wall -Wextra -Os -o $(@D)/fruitjam-services $(@D)/fruitjam-services.c
 		$(TARGET_CC) $(FRUITJAM_UTILS_TINY_CFLAGS) $(FRUITJAM_UTILS_TINY_LDFLAGS) \
 			-Wall -Wextra -Os -o $(@D)/fruitjam-berry-run \
 			$(@D)/fruitjam-berry-run.c
@@ -62,18 +93,9 @@ define FRUITJAM_UTILS_BUILD_CMDS
 	$(TARGET_CC) $(FRUITJAM_UTILS_TINY_CFLAGS) $(FRUITJAM_UTILS_TINY_LDFLAGS) \
 		-Wall -Wextra -Os -o $(@D)/fruitjam-wavplay \
 		$(@D)/fruitjam-wavplay.c
-	$(TARGET_CC) $(TARGET_CFLAGS) $(TARGET_LDFLAGS) \
-		-Wall -Wextra -Os -o $(@D)/fruitjam-ftpd \
-		$(@D)/fruitjam-ftpd.c
 	$(TARGET_CC) $(FRUITJAM_UTILS_TINY_CFLAGS) $(FRUITJAM_UTILS_TINY_LDFLAGS) \
 		-Wall -Wextra -Os -o $(@D)/fruitjam-nc \
 		$(@D)/fruitjam-nc.c
-	$(TARGET_CC) $(FRUITJAM_UTILS_TINY_CFLAGS) $(FRUITJAM_UTILS_TINY_LDFLAGS) \
-		-Wall -Wextra -Os -o $(@D)/fruitjam-telnet \
-		$(@D)/fruitjam-telnet.c
-	$(TARGET_CC) $(FRUITJAM_UTILS_TINY_CFLAGS) $(FRUITJAM_UTILS_TINY_LDFLAGS) \
-		-Wall -Wextra -Os -o $(@D)/fruitjam-shell \
-		$(@D)/fruitjam-shell.c
 	$(TARGET_CC) $(FRUITJAM_UTILS_TINY_CFLAGS) $(FRUITJAM_UTILS_TINY_LDFLAGS) \
 		-Wall -Wextra -Os -o $(@D)/fruitjam-uart-login \
 		$(@D)/fruitjam-uart-login.c
@@ -98,9 +120,7 @@ define FRUITJAM_UTILS_BUILD_CMDS
 	$(TARGET_CC) $(FRUITJAM_UTILS_TINY_CFLAGS) $(FRUITJAM_UTILS_TINY_LDFLAGS) \
 		-Wall -Wextra -Os -o $(@D)/fruitjam-httpd \
 		$(@D)/fruitjam-httpd.c
-	$(TARGET_CC) $(FRUITJAM_UTILS_TINY_CFLAGS) $(FRUITJAM_UTILS_TINY_LDFLAGS) \
-		-Wall -Wextra -Os -o $(@D)/fruitjam-telnetd \
-		$(@D)/fruitjam-telnetd.c
+	$(FRUITJAM_UTILS_BUILD_FTP_TELNET)
 	$(TARGET_CROSS)flthdr -s 4096 \
 		$(@D)/fruitjamctl \
 		$(@D)/fruitjam-env.cgi \
@@ -113,12 +133,9 @@ define FRUITJAM_UTILS_BUILD_CMDS
 		$(@D)/fruitjam-buttons \
 		$(@D)/fruitjam-buttonlog \
 		$(@D)/fruitjam-rtttl \
-		$(@D)/fruitjam-wavplay \
-		$(@D)/fruitjam-ftpd
+		$(@D)/fruitjam-wavplay
 	$(TARGET_CROSS)flthdr -s 1024 \
 			$(@D)/fruitjam-nc \
-			$(@D)/fruitjam-telnet \
-			$(@D)/fruitjam-shell \
 			$(@D)/fruitjam-uart-login \
 			$(@D)/fruitjam-mem \
 			$(@D)/fruitjam-uptime \
@@ -132,7 +149,6 @@ define FRUITJAM_UTILS_BUILD_CMDS
 			$(@D)/fruitjam-berry-json \
 			$(@D)/fruitjam-wget \
 			$(@D)/fruitjam-httpd \
-			$(@D)/fruitjam-telnetd \
 			$(@D)/fruitjam-services
 endef
 
@@ -155,10 +171,7 @@ define FRUITJAM_UTILS_INSTALL_TARGET_CMDS
 	$(INSTALL) -D -m 0755 $(@D)/fruitjam-buttonlog $(TARGET_DIR)/usr/bin/fruitjam-buttonlog
 	$(INSTALL) -D -m 0755 $(@D)/fruitjam-rtttl $(TARGET_DIR)/usr/bin/fruitjam-rtttl
 	$(INSTALL) -D -m 0755 $(@D)/fruitjam-wavplay $(TARGET_DIR)/usr/bin/fruitjam-wavplay
-	$(INSTALL) -D -m 0755 $(@D)/fruitjam-ftpd $(TARGET_DIR)/usr/sbin/fruitjam-ftpd
 	$(INSTALL) -D -m 0755 $(@D)/fruitjam-nc $(TARGET_DIR)/usr/bin/nc
-	$(INSTALL) -D -m 0755 $(@D)/fruitjam-telnet $(TARGET_DIR)/usr/bin/telnet
-	$(INSTALL) -D -m 0755 $(@D)/fruitjam-shell $(TARGET_DIR)/usr/bin/fruitjam-shell
 	$(INSTALL) -D -m 0755 $(@D)/fruitjam-uart-login $(TARGET_DIR)/usr/bin/fruitjam-uart-login
 	$(INSTALL) -D -m 0755 $(@D)/fruitjam-mem $(TARGET_DIR)/usr/bin/fruitjam-mem
 	ln -sf fruitjam-mem $(TARGET_DIR)/usr/bin/free
@@ -173,7 +186,7 @@ define FRUITJAM_UTILS_INSTALL_TARGET_CMDS
 	ln -sf fruitjam-pgrep $(TARGET_DIR)/usr/bin/pkill
 	$(INSTALL) -D -m 0755 $(@D)/fruitjam-wget $(TARGET_DIR)/usr/bin/wget
 	$(INSTALL) -D -m 0755 $(@D)/fruitjam-httpd $(TARGET_DIR)/usr/sbin/fruitjam-httpd
-	$(INSTALL) -D -m 0755 $(@D)/fruitjam-telnetd $(TARGET_DIR)/usr/sbin/fruitjam-telnetd
+	$(FRUITJAM_UTILS_INSTALL_FTP_TELNET)
 	rm -f $(TARGET_DIR)/etc/fruitjam-wifi.conf
 	rm -f $(TARGET_DIR)/usr/bin/sqlite3 $(TARGET_DIR)/usr/lib/libsqlite3*
 endef

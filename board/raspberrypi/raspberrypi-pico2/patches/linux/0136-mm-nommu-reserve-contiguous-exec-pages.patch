@@ -1,0 +1,143 @@
+Subject: [PATCH] mm: nommu: reserve contiguous pages for executables and buffers
+
+Flat executables and transient I/O buffers can need high-order pages
+after free memory has fragmented. Set aside independent ranges for
+executable images and private anonymous buffers. Prefer ordinary pages
+for smaller requests and return borrowed pages on normal unmapping.
+The default remains zero.
+---
+diff --git a/mm/Kconfig b/mm/Kconfig
+--- a/mm/Kconfig
++++ b/mm/Kconfig
+@@ -785,6 +785,18 @@
+ 	depends on MEMORY_FAILURE && DEBUG_KERNEL && PROC_FS
+ 	select PROC_PAGE_MONITOR
+ 
++config NOMMU_EXEC_RESERVE_KB
++	int "Early contiguous reserve for executable images and buffers (KiB)"
++	depends on !MMU && BINFMT_FLAT
++	range 0 4096
++	default 0
++	help
++	  Reserve contiguous pages before device initialization. Seven eighths
++	  serve executable images over 32 KiB. The remaining eighth serves
++	  private anonymous allocations over 32 KiB and up to 128 KiB when
++	  no suitable ordinary pages are readily available. Normal unmapping
++	  returns pages to their respective portions. Set to zero to disable.
++
+ config NOMMU_INITIAL_TRIM_EXCESS
+ 	int "Turn on mmap() excess space trimming before booting"
+ 	depends on !MMU
+diff --git a/mm/nommu.c b/mm/nommu.c
+--- a/mm/nommu.c
++++ b/mm/nommu.c
+@@ -20,6 +20,7 @@
+ #include <linux/mm.h>
+ #include <linux/sched/mm.h>
+ #include <linux/mman.h>
++#include <linux/sizes.h>
+ #include <linux/swap.h>
+ #include <linux/file.h>
+ #include <linux/highmem.h>
+@@ -905,6 +906,90 @@
+ 	return -ENODEV;
+ }
+ 
++#if defined(CONFIG_NOMMU_EXEC_RESERVE_KB) && CONFIG_NOMMU_EXEC_RESERVE_KB > 0
++#define EXEC_RESERVE_SIZE PAGE_ALIGN(CONFIG_NOMMU_EXEC_RESERVE_KB * 1024UL)
++static void *exec_reserve __ro_after_init;
++
++static int __init reserve_exec_pages(void)
++{
++	exec_reserve = alloc_pages_exact(EXEC_RESERVE_SIZE, GFP_KERNEL | __GFP_NOWARN);
++	if (exec_reserve)
++		pr_info("reserved %lu KiB for executable images\n",
++			EXEC_RESERVE_SIZE / 1024);
++	else
++		pr_warn("could not reserve %lu KiB for executable images\n",
++			EXEC_RESERVE_SIZE / 1024);
++	return 0;
++}
++early_initcall(reserve_exec_pages);
++
++/*
++ * Keep one permanent reference on each page. Normal mapping teardown drops
++ * the mapping references, including on partial unmap. The region lock
++ * serializes loans; readers holding extra page references prevent reuse.
++ */
++static void *try_exec_reserve(struct vm_area_struct *vma, unsigned long pages)
++{
++	struct page *first;
++	unsigned long size = pages << PAGE_SHIFT;
++	unsigned long i, offset, available = 0;
++	unsigned long count = EXEC_RESERVE_SIZE / PAGE_SIZE;
++	unsigned long buffer_pages = count / 8;
++	bool exec_image = current->in_execve && (vma->vm_flags & VM_EXEC);
++	void *ordinary;
++
++	if (!exec_reserve || vma->vm_file || (vma->vm_flags & VM_SHARED) ||
++	    size > EXEC_RESERVE_SIZE || size <= SZ_32K ||
++	    (!exec_image && size > SZ_128K))
++		return NULL;
++
++	/*
++	 * Use ordinary pages first for small or medium mappings. Larger
++	 * images need a contiguous range even after memory has fragmented.
++	 */
++	if (size <= SZ_256K) {
++		ordinary = alloc_pages_exact(size, GFP_NOWAIT);
++		if (ordinary)
++			return ordinary;
++	}
++
++	lockdep_assert_held_write(&nommu_region_sem);
++	first = virt_to_page(exec_reserve);
++	/* Keep transient anonymous buffers from fragmenting executable space. */
++	if (exec_image) {
++		count -= buffer_pages;
++	} else {
++		first += count - buffer_pages;
++		count = buffer_pages;
++	}
++	if (pages > count)
++		return NULL;
++
++	/*
++	 * Allocate from opposite ends to keep short-lived helpers from
++	 * fragmenting the range needed for a large executable.
++	 */
++	for (i = 0; i < count; ++i) {
++		offset = size <= SZ_256K ? count - 1 - i : i;
++		available = page_count(first + offset) == 1 ? available + 1 : 0;
++		if (available == pages)
++			break;
++	}
++	if (available < pages)
++		return NULL;
++	first += size <= SZ_256K ? offset : offset + 1 - pages;
++	for (i = 0; i < pages; ++i)
++		get_page(first + i);
++	return page_address(first);
++}
++#else
++static inline void *try_exec_reserve(struct vm_area_struct *vma,
++				     unsigned long pages)
++{
++	return NULL;
++}
++#endif
++
+ /*
+  * set up a private mapping or an anonymous shared mapping
+  */
+@@ -953,7 +1038,9 @@
+ 	if (sysctl_nr_trim_pages && total - point >= sysctl_nr_trim_pages)
+ 		total = point;
+ 
+-	base = alloc_pages_exact(total << PAGE_SHIFT, GFP_KERNEL);
++	base = try_exec_reserve(vma, total);
++	if (!base)
++		base = alloc_pages_exact(total << PAGE_SHIFT, GFP_KERNEL);
+ 	if (!base)
+ 		goto enomem;
+ 

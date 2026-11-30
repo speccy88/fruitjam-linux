@@ -1,0 +1,92 @@
+Subject: [PATCH] Optionally retire an inetd SSH connection after the final session
+
+A single-slot inetd listener must be able to accept new clients once the last
+session has exited and all its SSH output has reached TCP. Give the peer a
+short grace period and leave live channels and the initial login alone.
+
+--- a/src/session.h
++++ b/src/session.h
+@@ -223,6 +223,10 @@
+ 	struct Channel ** channels; /* these pointers may be null */
+ 	unsigned int chansize; /* the number of Channel*s allocated for channels */
+ 	unsigned int chancount; /* the number of Channel*s in use */
++#ifdef DROPBEAR_SVR_CHANNEL_CLOSE_GRACE
++	int finished_session_channel;
++	time_t final_channel_deadline;
++#endif
+ 	const struct ChanType **chantypes; /* The valid channel types */
+ 
+ 	/* TCP priority level for the main "port 22" tcp socket */
+--- a/src/common-channel.c
++++ b/src/common-channel.c
+@@ -386,6 +386,11 @@
+ 
+ 	channel->sent_eof = 1;
+ 	channel->sent_close = 1;
++#ifdef DROPBEAR_SVR_CHANNEL_CLOSE_GRACE
++	/* Only server session channels use check_close to wait for the child. */
++	if (IS_DROPBEAR_SERVER && channel->type->check_close)
++		ses.finished_session_channel = 1;
++#endif
+ 	close_chan_fd(channel, channel->readfd, SHUT_RD);
+ 	close_chan_fd(channel, channel->errfd, SHUT_RDWR);
+ 	close_chan_fd(channel, channel->writefd, SHUT_WR);
+--- a/src/common-session.c
++++ b/src/common-session.c
+@@ -157,6 +157,34 @@
+ 	TRACE(("leave session_init"))
+ }
+ 
++#ifdef DROPBEAR_SVR_CHANNEL_CLOSE_GRACE
++/* An inetd server with one connection slot can retire after the final shell
++ * or subsystem exits, even if the client disappears before replying CLOSE.
++ * The kernel continues delivering the buffered output after socket close. */
++static void check_finished_session(void) {
++	unsigned int i;
++	time_t now;
++
++	if (!ses.finished_session_channel)
++		return;
++	for (i = 0; i < ses.chansize; i++) {
++		if (ses.channels[i] && !ses.channels[i]->sent_close) {
++			ses.final_channel_deadline = 0;
++			return;
++		}
++	}
++	if (!ses.dataallowed || ses.reply_queue_head || !isempty(&ses.writequeue)) {
++		ses.final_channel_deadline = 0;
++		return;
++	}
++	now = monotonic_now();
++	if (!ses.final_channel_deadline)
++		ses.final_channel_deadline = now + DROPBEAR_SVR_CHANNEL_CLOSE_GRACE;
++	else if (now >= ses.final_channel_deadline)
++		dropbear_close("Last session channel closed");
++}
++#endif
++
+ void session_loop(void(*loophandler)(void)) {
+ 
+ 	fd_set readfd, writefd;
+@@ -279,6 +307,9 @@
+ 			}
+ 		}
+ 
++#ifdef DROPBEAR_SVR_CHANNEL_CLOSE_GRACE
++		check_finished_session();
++#endif
+ 	} /* for(;;) */
+ 	
+ 	/* Not reached */
+@@ -632,6 +663,10 @@
+ 	update_timeout(opts.idle_timeout_secs, now, ses.last_packet_time_idle,
+ 		&timeout);
+ 
++#ifdef DROPBEAR_SVR_CHANNEL_CLOSE_GRACE
++	if (ses.final_channel_deadline)
++		timeout = MIN(timeout, ses.final_channel_deadline - now);
++#endif
+ 	/* clamp negative timeouts to zero - event has already triggered */
+ 	return MAX(timeout, 0);
+ }
+

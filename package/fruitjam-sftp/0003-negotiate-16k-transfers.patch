@@ -1,0 +1,41 @@
+Subject: [PATCH] Negotiate 16 KiB SFTP transfers and drain each full reply
+
+Lower the per-request buffers used by default OpenSSH clients on a fragmented
+no-MMU heap. Still accept larger requests from clients with fixed block sizes.
+Keep space for one maximum-size outgoing packet and its wire length prefix.
+
+--- a/sftp-server.c
++++ b/sftp-server.c
+@@ -1512,6 +1512,10 @@
+ 	free(name);
+ }
+ 
++/* Negotiating clients use smaller data buffers on the 8 MiB no-MMU host.
++ * Keep the protocol packet ceiling for clients using larger fixed blocks. */
++#define SFTP_TRANSFER_SIZE (16 * 1024)
++
+ static void
+ process_extended_limits(u_int32_t id)
+ {
+@@ -1536,9 +1540,9 @@
+ 	    /* max-packet-length */
+ 	    (r = sshbuf_put_u64(msg, SFTP_MAX_MSG_LENGTH)) != 0 ||
+ 	    /* max-read-length */
+-	    (r = sshbuf_put_u64(msg, SFTP_MAX_READ_LENGTH)) != 0 ||
++	    (r = sshbuf_put_u64(msg, SFTP_TRANSFER_SIZE)) != 0 ||
+ 	    /* max-write-length */
+-	    (r = sshbuf_put_u64(msg, SFTP_MAX_MSG_LENGTH - 1024)) != 0 ||
++	    (r = sshbuf_put_u64(msg, SFTP_TRANSFER_SIZE)) != 0 ||
+ 	    /* max-open-handles */
+ 	    (r = sshbuf_put_u64(msg, nfiles)) != 0)
+ 		fatal_fr(r, "compose");
+@@ -2026,7 +2030,7 @@
+ 		fatal_f("sshbuf_new failed");
+ 
+ 	if (sshbuf_set_max_size(iqueue, 2 * SFTP_MAX_MSG_LENGTH) != 0 ||
+-	    sshbuf_set_max_size(oqueue, 2 * SFTP_MAX_MSG_LENGTH) != 0)
++	    sshbuf_set_max_size(oqueue, 4 + SFTP_MAX_MSG_LENGTH) != 0)
+ 		fatal("cannot set SFTP queue limits");
+ 
+ 	if (homedir != NULL) {
+

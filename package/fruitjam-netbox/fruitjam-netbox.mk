@@ -101,6 +101,7 @@ define FRUITJAM_NETBOX_CONFIG_UMOUNT
 	$(call FRUITJAM_NETBOX_ENABLE,CONFIG_UMOUNT)
 endef
 
+ifneq ($(BR2_PACKAGE_FRUITJAM_KILO),y)
 define FRUITJAM_NETBOX_CONFIG_VI
 	$(call FRUITJAM_NETBOX_ENABLE,CONFIG_VI)
 	$(call FRUITJAM_NETBOX_SET,CONFIG_FEATURE_VI_MAX_LEN,2048)
@@ -111,6 +112,15 @@ define FRUITJAM_NETBOX_CONFIG_VI
 	$(call FRUITJAM_NETBOX_ENABLE,CONFIG_FEATURE_VI_READONLY)
 endef
 
+define FRUITJAM_NETBOX_BUILD_VI
+	$(call FRUITJAM_NETBOX_BUILD_ONE,VI,fruitjam-vi)
+endef
+
+define FRUITJAM_NETBOX_INSTALL_VI
+	$(INSTALL) -D -m 0755 $(@D)/fruitjam-vi $(TARGET_DIR)/bin/vi
+endef
+endif
+
 define FRUITJAM_NETBOX_CONFIG_PS
 	$(call FRUITJAM_NETBOX_ENABLE,CONFIG_PS)
 endef
@@ -119,8 +129,18 @@ define FRUITJAM_NETBOX_CONFIG_KILLALL
 	$(call FRUITJAM_NETBOX_ENABLE,CONFIG_KILLALL)
 endef
 
+ifeq ($(BR2_PACKAGE_FRUITJAM_WIFI),y)
+define FRUITJAM_NETBOX_HOSTED_IFCONFIG
+	$(call FRUITJAM_NETBOX_ENABLE,CONFIG_FEATURE_IFCONFIG_STATUS)
+	$(call FRUITJAM_NETBOX_DISABLE,CONFIG_SH_IS_ASH)
+	$(call FRUITJAM_NETBOX_DISABLE,CONFIG_SH_IS_HUSH)
+	$(call FRUITJAM_NETBOX_ENABLE,CONFIG_SH_IS_NONE)
+endef
+endif
+
 define FRUITJAM_NETBOX_CONFIG_IFCONFIG
 	$(call FRUITJAM_NETBOX_ENABLE,CONFIG_IFCONFIG)
+	$(FRUITJAM_NETBOX_HOSTED_IFCONFIG)
 endef
 
 define FRUITJAM_NETBOX_CONFIG_INITBOX
@@ -264,6 +284,11 @@ define FRUITJAM_NETBOX_CONFIG_SV
 	$(call FRUITJAM_NETBOX_ENABLE,CONFIG_UDPSVD)
 endef
 
+ifeq ($(BR2_PACKAGE_FRUITJAM_NETTOOLS),y)
+define FRUITJAM_NETBOX_INSTALL_FTP_TELNET
+	rm -f $(TARGET_DIR)/usr/sbin/telnetd $(TARGET_DIR)/usr/bin/telnet $(TARGET_DIR)/usr/sbin/ftpd
+endef
+else
 define FRUITJAM_NETBOX_CONFIG_TELNETD
 	$(call FRUITJAM_NETBOX_ENABLE,CONFIG_FEATURE_DEVPTS)
 	$(call FRUITJAM_NETBOX_ENABLE,CONFIG_TELNETD)
@@ -277,9 +302,36 @@ define FRUITJAM_NETBOX_CONFIG_TELNET
 	$(call FRUITJAM_NETBOX_ENABLE,CONFIG_FEATURE_TELNET_AUTOLOGIN)
 endef
 
+define FRUITJAM_NETBOX_BUILD_FTP_TELNET
+	$(call FRUITJAM_NETBOX_BUILD_ONE,FTPD,fruitjam-ftpd)
+	$(call FRUITJAM_NETBOX_BUILD_ONE,TELNETD,fruitjam-telnetd)
+	$(call FRUITJAM_NETBOX_BUILD_ONE,TELNET,fruitjam-telnet)
+endef
+
+define FRUITJAM_NETBOX_INSTALL_FTP_TELNET
+	$(INSTALL) -D -m 0755 $(@D)/fruitjam-ftpd $(TARGET_DIR)/usr/sbin/ftpd
+	$(INSTALL) -D -m 0755 $(@D)/fruitjam-telnetd $(TARGET_DIR)/usr/sbin/telnetd
+	$(INSTALL) -D -m 0755 $(@D)/fruitjam-telnet $(TARGET_DIR)/usr/bin/telnet
+endef
+endif
+
 define FRUITJAM_NETBOX_CONFIG_WGET
 	$(call FRUITJAM_NETBOX_ENABLE,CONFIG_WGET)
 endef
+
+# The board utilities supply smaller implementations of these commands.
+ifneq ($(BR2_PACKAGE_FRUITJAM_UTILS),y)
+define FRUITJAM_NETBOX_BUILD_FALLBACKS
+	$(call FRUITJAM_NETBOX_BUILD_ONE,NC,fruitjam-nc)
+	$(call FRUITJAM_NETBOX_BUILD_ONE,WGET,fruitjam-wget)
+endef
+
+define FRUITJAM_NETBOX_INSTALL_FALLBACKS
+	ln -sf corebox $(TARGET_DIR)/bin/rm
+	$(INSTALL) -D -m 0755 $(@D)/fruitjam-nc $(TARGET_DIR)/usr/bin/nc
+	$(INSTALL) -D -m 0755 $(@D)/fruitjam-wget $(TARGET_DIR)/usr/bin/wget
+endef
+endif
 
 define FRUITJAM_NETBOX_BUILD_CMDS
 	$(call FRUITJAM_NETBOX_BUILD_ONE,INITBOX,fruitjam-busybox)
@@ -293,20 +345,17 @@ define FRUITJAM_NETBOX_BUILD_CMDS
 	$(call FRUITJAM_NETBOX_BUILD_ONE,PRINTF,fruitjam-printf)
 	$(call FRUITJAM_NETBOX_BUILD_ONE,SLEEP,fruitjam-sleep)
 	$(call FRUITJAM_NETBOX_BUILD_ONE,UMOUNT,fruitjam-umount)
-	$(call FRUITJAM_NETBOX_BUILD_ONE,VI,fruitjam-vi)
+	$(FRUITJAM_NETBOX_BUILD_VI)
 	$(call FRUITJAM_NETBOX_BUILD_ONE,PS,fruitjam-ps)
 	$(call FRUITJAM_NETBOX_BUILD_ONE,KILLALL,fruitjam-killall)
 	$(call FRUITJAM_NETBOX_BUILD_ONE,IFCONFIG,fruitjam-ifconfig)
 	$(call FRUITJAM_NETBOX_BUILD_ONE,NETSTAT,fruitjam-netstat)
-	$(call FRUITJAM_NETBOX_BUILD_ONE,NC,fruitjam-nc)
+	$(FRUITJAM_NETBOX_BUILD_FALLBACKS)
 	$(call FRUITJAM_NETBOX_BUILD_ONE,HTTPD,fruitjam-httpd)
-	$(call FRUITJAM_NETBOX_BUILD_ONE,FTPD,fruitjam-ftpd)
 	$(call FRUITJAM_NETBOX_BUILD_ONE,TFTP,fruitjam-tftp)
 	$(call FRUITJAM_NETBOX_BUILD_ONE,TFTPD,fruitjam-tftpd)
 	$(call FRUITJAM_NETBOX_BUILD_ONE,SV,fruitjam-sv)
-	$(call FRUITJAM_NETBOX_BUILD_ONE,TELNETD,fruitjam-telnetd)
-	$(call FRUITJAM_NETBOX_BUILD_ONE,TELNET,fruitjam-telnet)
-	$(call FRUITJAM_NETBOX_BUILD_ONE,WGET,fruitjam-wget)
+	$(FRUITJAM_NETBOX_BUILD_FTP_TELNET)
 endef
 
 define FRUITJAM_NETBOX_INSTALL_TARGET_CMDS
@@ -332,13 +381,14 @@ define FRUITJAM_NETBOX_INSTALL_TARGET_CMDS
 		$(TARGET_DIR)/bin/sleep \
 		$(TARGET_DIR)/bin/umount \
 		$(TARGET_DIR)/bin/vi \
+		$(TARGET_DIR)/usr/bin/vi \
 		$(TARGET_DIR)/bin/ps \
 		$(TARGET_DIR)/usr/bin/killall \
 		$(TARGET_DIR)/sbin/ifconfig \
 		$(TARGET_DIR)/bin/netstat
 	$(INSTALL) -D -m 0755 $(@D)/fruitjam-corebox $(TARGET_DIR)/bin/corebox
 	for app in chgrp chmod chown cp date dd df dmesg egrep false fgrep \
-		getopt grep hostname kill ln mknod more mv ping printenv pwd rm \
+		getopt grep hostname kill ln mknod more mv ping printenv pwd \
 		rmdir sed stty sync touch true uname; do \
 		ln -sf corebox $(TARGET_DIR)/bin/$$app; \
 	done
@@ -357,21 +407,18 @@ define FRUITJAM_NETBOX_INSTALL_TARGET_CMDS
 	$(INSTALL) -D -m 0755 $(@D)/fruitjam-printf $(TARGET_DIR)/usr/bin/printf
 	$(INSTALL) -D -m 0755 $(@D)/fruitjam-sleep $(TARGET_DIR)/bin/sleep
 	$(INSTALL) -D -m 0755 $(@D)/fruitjam-umount $(TARGET_DIR)/bin/umount
-	$(INSTALL) -D -m 0755 $(@D)/fruitjam-vi $(TARGET_DIR)/bin/vi
+	$(FRUITJAM_NETBOX_INSTALL_VI)
 	$(INSTALL) -D -m 0755 $(@D)/fruitjam-ps $(TARGET_DIR)/bin/ps
 	$(INSTALL) -D -m 0755 $(@D)/fruitjam-killall $(TARGET_DIR)/usr/bin/killall
 	$(INSTALL) -D -m 0755 $(@D)/fruitjam-ifconfig $(TARGET_DIR)/sbin/ifconfig
 	$(INSTALL) -D -m 0755 $(@D)/fruitjam-netstat $(TARGET_DIR)/bin/netstat
-	$(INSTALL) -D -m 0755 $(@D)/fruitjam-nc $(TARGET_DIR)/usr/bin/nc
+	$(FRUITJAM_NETBOX_INSTALL_FALLBACKS)
 	$(INSTALL) -D -m 0755 $(@D)/fruitjam-httpd $(TARGET_DIR)/usr/sbin/httpd
-	$(INSTALL) -D -m 0755 $(@D)/fruitjam-ftpd $(TARGET_DIR)/usr/sbin/ftpd
 	$(INSTALL) -D -m 0755 $(@D)/fruitjam-tftp $(TARGET_DIR)/usr/bin/tftp
 	$(INSTALL) -D -m 0755 $(@D)/fruitjam-tftpd $(TARGET_DIR)/usr/sbin/tftpd
 	$(INSTALL) -D -m 0755 $(@D)/fruitjam-sv $(TARGET_DIR)/usr/bin/tcpsvd
 		$(INSTALL) -D -m 0755 $(@D)/fruitjam-sv $(TARGET_DIR)/usr/bin/udpsvd
-	$(INSTALL) -D -m 0755 $(@D)/fruitjam-telnetd $(TARGET_DIR)/usr/sbin/telnetd
-	$(INSTALL) -D -m 0755 $(@D)/fruitjam-telnet $(TARGET_DIR)/usr/bin/telnet
-	$(INSTALL) -D -m 0755 $(@D)/fruitjam-wget $(TARGET_DIR)/usr/bin/wget
+	$(FRUITJAM_NETBOX_INSTALL_FTP_TELNET)
 endef
 
 $(eval $(generic-package))

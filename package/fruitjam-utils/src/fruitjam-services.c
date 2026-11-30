@@ -27,7 +27,7 @@
 
 #define ARRAY_SIZE(a) (sizeof(a) / sizeof((a)[0]))
 
-static const char *ftp_root = "/mnt/sd";
+static const char *sd_root = "/mnt/sd";
 static const char *sd_web_root = "/mnt/sd/www";
 static const char *sd_index_path = "/mnt/sd/www/index.html";
 static const char *tftp_root = "/tmp/tftp";
@@ -41,10 +41,19 @@ static const char *const wifi_conf_paths[] = {
 static volatile sig_atomic_t service_stop_requested;
 static int runtime_initialized;
 
+static int hosted_network(void)
+{
+	return access("/usr/sbin/fruitjam-networkd", X_OK) == 0;
+}
+
 static void usage(FILE *out)
 {
+#ifdef FRUITJAM_HOSTED_PROFILE
+	fputs("usage: fruitjam-services {init|httpd|tftpd|dropbear|buttonlog|buttons|core|all|sd-refresh|stop|restart|status}\n", out);
+#else
 	fprintf(out,
 		"usage: fruitjam-services {init|httpd|telnetd|airlift-shell|airlift-inbound|airlift-monitor|ftpd|tftpd|dropbear|buttonlog|buttons|core|all|sd-refresh|stop|restart|status}\n");
+#endif
 }
 
 static int write_text_file(const char *path, const char *text)
@@ -195,7 +204,8 @@ static int wait_for_sd_device(void)
 
 static int mount_sd(void)
 {
-	if (mount("/dev/mmcblk0p1", "/mnt/sd", "vfat", MS_SYNCHRONOUS, NULL) < 0) {
+	if (mount("/dev/mmcblk0p1", "/mnt/sd", "vfat", MS_SYNCHRONOUS,
+	          hosted_network() ? "fmask=0177,dmask=0077" : NULL) < 0) {
 		fprintf(stderr, "fruitjam-services: mount /mnt/sd: %s\n", strerror(errno));
 		return -1;
 	}
@@ -226,6 +236,8 @@ static int repair_sd_mount_if_needed(void)
 		return 0;
 	if (!sd_is_mounted())
 		return refresh_sd_mount();
+	if (hosted_network() && dir_read_ok("/mnt/sd") == 0)
+		return 0;
 	if (dir_read_ok("/mnt/sd") == 0 && dir_read_ok("/mnt/sd/wavs") == 0)
 		return 0;
 
@@ -478,8 +490,8 @@ static int init_runtime(void)
 	if (runtime_initialized)
 		return 0;
 
-	if (mkdir_p(ftp_root) < 0) {
-		fprintf(stderr, "fruitjam-services: mkdir %s: %s\n", ftp_root, strerror(errno));
+	if (mkdir_p(sd_root) < 0) {
+		fprintf(stderr, "fruitjam-services: mkdir %s: %s\n", sd_root, strerror(errno));
 		ret = -1;
 	}
 	if (mkdir_p(tftp_root) < 0) {
@@ -491,15 +503,18 @@ static int init_runtime(void)
 		ret = -1;
 	}
 	gpio_output_high(11); /* USB host 5 V power on */
-	gpio_output_high(22); /* shared TLV320/ESP32-C6 reset deasserted */
+	if (!hosted_network())
+		gpio_output_high(22); /* Hosted driver owns the shared reset line. */
 
 	if (repair_sd_mount_if_needed() != 0)
 		ret = -1;
 	if (ensure_sd_web_placeholder() != 0)
 		ret = -1;
 
-	write_text_file("/tmp/tftp/README.txt", "Fruit Jam TFTP area\n");
-	write_text_file("/mnt/sd/README.txt", "Fruit Jam SD FTP area\n");
+	if (!hosted_network()) {
+		write_text_file("/tmp/tftp/README.txt", "Fruit Jam TFTP area\n");
+		write_text_file("/mnt/sd/README.txt", "Fruit Jam SD FTP area\n");
+	}
 
 	if (configure_loopback() != 0)
 		ret = -1;
@@ -511,7 +526,7 @@ static int init_runtime(void)
 static int start_http(void)
 {
 	char *const argv[] = {
-		"/usr/sbin/fruitjam-httpd", "80", NULL
+		"/usr/sbin/fruitjam-httpd", "80", hosted_network() ? "--lan" : NULL, NULL
 	};
 
 	init_runtime();
@@ -521,7 +536,7 @@ static int start_http(void)
 static int start_tftp(void)
 {
 	char *const argv[] = {
-		"/usr/bin/udpsvd", "-E", "0.0.0.0", "69",
+		"/usr/bin/udpsvd", "-E", hosted_network() ? "127.0.0.1" : "0.0.0.0", "69",
 		"/usr/sbin/tftpd", (char *)tftp_root, NULL
 	};
 
@@ -529,6 +544,7 @@ static int start_tftp(void)
 	return spawn_bg(argv);
 }
 
+#ifndef FRUITJAM_HOSTED_PROFILE
 static int start_ftp(void)
 {
 	char *const argv[] = {
@@ -548,6 +564,7 @@ static int start_telnet(void)
 	init_runtime();
 	return spawn_bg(argv);
 }
+#endif
 
 static int start_airlift_shell(void)
 {
@@ -854,6 +871,10 @@ static int start_dropbear(void)
 		"/usr/sbin/dropbear", "-i", "-R", NULL
 	};
 
+	if (hosted_network()) {
+		char *const monitor[] = { "/usr/sbin/fruitjam-networkd", NULL };
+		return spawn_bg_log(monitor, "/tmp/fruitjam-network.log");
+	}
 	if (access("/usr/sbin/dropbear", X_OK) < 0)
 		return 0;
 
@@ -941,9 +962,12 @@ static int read_comm(pid_t pid, char *comm, size_t comm_len)
 static void signal_services(int sig)
 {
 	static const char *const names[] = {
-		"httpd", "fruitjam-httpd", "telnetd", "fruitjam-telnet", "dropbear", "tcpsvd",
-		"udpsvd", "ftpd", "tftpd", "fruitjam-ftpd", "fruitjam-buttons",
-		"fruitjam-button", "airliftctl"
+		"httpd", "fruitjam-httpd", "dropbear", "tcpsvd",
+#ifndef FRUITJAM_HOSTED_PROFILE
+		"telnetd", "fruitjam-telnet", "ftpd", "fruitjam-ftpd",
+#endif
+		"udpsvd", "tftpd", "fruitjam-buttons",
+		"fruitjam-button", "airliftctl", "fruitjam-networ"
 	};
 	DIR *dir = opendir("/proc");
 	struct dirent *de;
@@ -986,8 +1010,10 @@ static int start_core(void)
 	int ret = 0;
 
 	ret |= start_http();
+#ifndef FRUITJAM_HOSTED_PROFILE
 	ret |= start_telnet();
 	ret |= start_ftp();
+#endif
 	ret |= start_tftp();
 	return ret;
 }
@@ -1005,6 +1031,11 @@ static int start_all(void)
 	 * and let the serial/USB shells come up even if the ESP32-C6 misbehaves.
 	 */
 	ret |= init_runtime();
+	if (hosted_network()) {
+		ret |= start_http();
+		ret |= start_dropbear();
+		return ret;
+	}
 	ret |= start_airlift_background();
 	ret |= start_buttons();
 	return ret;
@@ -1013,9 +1044,12 @@ static int start_all(void)
 static void print_matching_processes(void)
 {
 	static const char *const names[] = {
-		"httpd", "fruitjam-httpd", "telnetd", "fruitjam-telnet", "dropbear", "tcpsvd",
-		"udpsvd", "ftpd", "tftpd", "fruitjam-ftpd", "fruitjam-buttons",
-		"fruitjam-button", "airliftctl"
+		"httpd", "fruitjam-httpd", "dropbear", "tcpsvd",
+#ifndef FRUITJAM_HOSTED_PROFILE
+		"telnetd", "fruitjam-telnet", "ftpd", "fruitjam-ftpd",
+#endif
+		"udpsvd", "tftpd", "fruitjam-buttons",
+		"fruitjam-button", "airliftctl", "fruitjam-networ"
 	};
 	DIR *dir = opendir("/proc");
 	struct dirent *de;
@@ -1125,14 +1159,16 @@ int main(int argc, char **argv)
 		return init_runtime() == 0 ? 0 : 1;
 	if (!strcmp(argv[1], "httpd"))
 		return start_http();
+#ifndef FRUITJAM_HOSTED_PROFILE
 	if (!strcmp(argv[1], "telnetd"))
 		return start_telnet();
+	if (!strcmp(argv[1], "ftpd"))
+		return start_ftp();
+#endif
 	if (!strcmp(argv[1], "airlift-shell") || !strcmp(argv[1], "airlift-inbound"))
 		return start_airlift_shell();
 	if (!strcmp(argv[1], "airlift-monitor"))
 		return airlift_monitor();
-	if (!strcmp(argv[1], "ftpd"))
-		return start_ftp();
 	if (!strcmp(argv[1], "tftpd"))
 		return start_tftp();
 	if (!strcmp(argv[1], "dropbear"))

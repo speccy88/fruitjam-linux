@@ -1,0 +1,5 @@
+config BR2_PACKAGE_FRUITJAM_WIFI
+	bool "Fruit Jam ESP-Hosted Wi-Fi station"
+	help
+	  Control the onboard ESP32-C6 running ESP-Hosted v3.1.0. Requires
+	  the Fruit Jam Hosted device tree and CONFIG_FRUITJAM_HOSTED.

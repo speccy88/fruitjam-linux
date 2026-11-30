@@ -1,0 +1,4 @@
+config BR2_PACKAGE_FRUITJAM_NETTOOLS
+	bool "Fruit Jam hosted network services"
+	help
+	  DHCP, clock synchronization and a single-session SSH listener.

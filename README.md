@@ -4,6 +4,10 @@ This tree builds tiny Buildroot-based Linux images for RP2350 RISC-V (Hazard3)
 boards. The original target is the Raspberry Pi Pico 2 / SparkFun Pro Micro RP2350
 work; this branch adds an Adafruit Fruit Jam RP2350B bring-up target.
 
+For Linux `wlan0`, Windows SSH and SFTP, and MicroPython HTTPS on the onboard
+ESP32-C6, see the [Fruit Jam ESP-Hosted profile](docs/hosted-network.md).
+This profile uses a matched pair of RP2350 and ESP32-C6 images.
+
 For a community getting-started walkthrough, see
 [Linux on Fruit Jam](https://adafruit-playground.com/u/mikeysklar/pages/linux-on-fruit-jam)
 by Mikey Sklar on Adafruit Playground.

@@ -1,0 +1,5 @@
+config BR2_PACKAGE_FRUITJAM_MICROPYTHON
+	bool "Fruit Jam MicroPython with HTTPS"
+	help
+	  Small Unix MicroPython interpreter for the Fruit Jam network profile.
+	  Includes Linux sockets, streaming HTTP(S), and public CA roots.
